@@ -137,9 +137,9 @@ function CanliKayit({ gorunur, grafikYaz }) {
         </button>
       </div>
       {kod && <div className="arac">
-        {["jsonl", "pcap"].map(tur =>
+        {["jsonl", "pcap", "csv"].map(tur =>
           <a key={tur} style={{color:"inherit", fontWeight:700}} download
-             href={`/indir/${kod}/${tur}`}>{tur.toUpperCase()} kaydet</a>)}
+             href={`/indir/${kod}/${tur}`}>{tur === "csv" ? "Analiz CSV’si kaydet" : tur.toUpperCase() + " kaydet"}</a>)}
         <button disabled={bekle} className="ikincil" onClick={sil}>Geçici kaydı sil</button>
       </div>}
       <div className="satir">
@@ -158,7 +158,7 @@ function CanliKayit({ gorunur, grafikYaz }) {
         <small>
           {donuk ? "Görünüm sabit, yakalama sürüyor. " : ""}Tablo ve arama son 500 paketi gösterir. Bölüm değiştirince yakalama sürer.
           {" "}Loglar ve hassas içerik barındırabilen ham paketler geçici olarak diske yazılır (toplam 1 GiB).
-          {" "}Durdurduktan sonra kaydet. Bağlantı kapanınca geçici kayıt silinir.
+          {" "}Durdurduktan sonra dosyaları sırayla indir. Analiz CSV’si adresler, DNS adları ve açık HTTP yolları içerebilir. Bağlantı kapanınca geçici kayıt silinir.
         </small>
       </p>
       {detay && (
