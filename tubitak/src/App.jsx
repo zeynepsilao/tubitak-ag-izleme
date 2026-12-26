@@ -55,7 +55,8 @@ export default function App() {
             onClick={() => setAktifKutu(i)}><Simge yol={yol}/>{ad}</button>)}
       </div>
       <section id="panel" aria-live="polite">
-        {Icerik ? <Icerik {...{liste, protokol, sec, arama, ara}}/> :
+        <AgPaketleriAnalizi gorunur={aktifKutu === 0} {...{liste, protokol, sec, arama, ara}}/>
+        {aktifKutu === 0 ? null : Icerik ? <Icerik {...{liste, protokol, sec, arama, ara}}/> :
           <><h2>Profil</h2><p>{email}</p><p>Demo oturumu • Hesap bilgileri kaydedilmez.</p>
           <button onClick={anaSayfa}>Panele dön</button></>}
       </section>
