@@ -124,10 +124,10 @@ struct tcp_header
 // 6. UDP BAŞLIĞI (Sabit 8 Byte)
 struct udp_header
 {
-    unsigned short kaynak_port;
-    unsigned short hedef_port;
-    unsigned short uzunluk;
-    unsigned short check;
+    uint16_t kaynak_port;
+    uint16_t hedef_port;
+    uint16_t uzunluk;
+    uint16_t check;
 };
 
 // Yaygın portların servis isimleri
@@ -277,6 +277,54 @@ void ipv6_adres_yazdir(const unsigned char *adres)
             printf(":");
         }
     }
+}
+
+// Port numarasi tek basina uygulama protokolunu dogrulamaz.
+static const char *udp_servis(uint16_t port)
+{
+    switch (port)
+    {
+    case 53: return "DNS?";
+    case 67:
+    case 68: return "DHCP?";
+    case 123: return "NTP?";
+    case 443: return "QUIC?";
+    case 1900: return "SSDP?";
+    case 5353: return "mDNS?";
+    case 5355: return "LLMNR?";
+    default: return NULL;
+    }
+}
+
+// IPv4 ve IPv6 icin ortak UDP baslik analizi.
+static void udp_analiz(const u_char *veri, uint32_t yakalanan, uint32_t ip_verisi)
+{
+    struct udp_header udp;
+    _Static_assert(sizeof udp == 8, "UDP basligi 8 bayt olmali");
+    if (yakalanan < sizeof udp || ip_verisi < sizeof udp)
+    {
+        printf(" | [UDP] Eksik baslik\n");
+        return;
+    }
+    memcpy(&udp, veri, sizeof udp);
+    uint16_t kaynak = byte_cevir(udp.kaynak_port);
+    uint16_t hedef = byte_cevir(udp.hedef_port);
+    uint16_t uzunluk = byte_cevir(udp.uzunluk);
+    if (uzunluk < sizeof udp || uzunluk > ip_verisi)
+    {
+        printf(" | [UDP] Gecersiz uzunluk: %u\n", (unsigned)uzunluk);
+        return;
+    }
+
+    const char *servis = udp_servis(hedef);
+    if (!servis) servis = udp_servis(kaynak);
+    printf(" | UDP %u -> %u", (unsigned)kaynak, (unsigned)hedef);
+    if (servis) printf(" (%s)", servis);
+    printf(" | Length=%u B | Header=8 B | Payload=%u B | Checksum=0x%04X",
+           (unsigned)uzunluk, (unsigned)(uzunluk - sizeof udp),
+           (unsigned)byte_cevir(udp.check));
+    if (yakalanan < uzunluk) printf(" | [Kismi yakalama]");
+    printf("\n");
 }
 
 void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char *packet)
@@ -445,21 +493,14 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
         // IPv4 -> UDP (17)
         else if (ip->protocol == 17)
         {
-            struct udp_header *udp = (struct udp_header *)(packet + 14 + ip_len);
-            unsigned short k_port = byte_cevir(udp->kaynak_port);
-            unsigned short h_port = byte_cevir(udp->hedef_port);
-
-            const char *servis = servis_adi_bul(h_port);
-            if (servis[0] == '\0')
-                servis = servis_adi_bul(k_port);
-
-            printf("[IPv4/UDP]    %d.%d.%d.%d:%d -> %d.%d.%d.%d:%d %s\n",
-                   ip->saddr[0], ip->saddr[1], ip->saddr[2], ip->saddr[3], k_port,
-                   ip->daddr[0], ip->daddr[1], ip->daddr[2], ip->daddr[3], h_port,
-                   servis);
-
-            int toplam_baslik = 14 + ip_len + 8;
-            payload_yazdir(packet + toplam_baslik, pkthdr->len - toplam_baslik);
+            printf("[IPv4/UDP] %u.%u.%u.%u -> %u.%u.%u.%u",
+                   ip->saddr[0], ip->saddr[1], ip->saddr[2], ip->saddr[3],
+                   ip->daddr[0], ip->daddr[1], ip->daddr[2], ip->daddr[3]);
+            printf(" | TTL=%u | ID=%u | IHL=%u B | TotalLen=%u B | DSCP=%u",
+                   ip->ttl, byte_cevir(ip->id), ip_len, ip_toplam, ip->tos >> 2);
+            uint32_t udp_offset = 14 + ip_len;
+            udp_analiz(packet + udp_offset, pkthdr->caplen - udp_offset,
+                       ip_toplam - ip_len);
         }
         // IPv4 -> ICMP (1)
         else if (ip->protocol == 1)
@@ -613,18 +654,16 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
                 yakalanan,
                 kalan);
         }
-        else if (ip6->next_header == 17)
-        { // IPv6 -> UDP
-            struct udp_header *udp = (struct udp_header *)(packet + 54);
-            unsigned short k_port = byte_cevir(udp->kaynak_port);
-            unsigned short h_port = byte_cevir(udp->hedef_port);
-
-            printf("[IPv6/UDP]    %02x%02x:..:%02x%02x:%d -> %02x%02x:..:%02x%02x:%d\n",
-                   ip6->saddr[0], ip6->saddr[1], ip6->saddr[14], ip6->saddr[15], k_port,
-                   ip6->daddr[0], ip6->daddr[1], ip6->daddr[14], ip6->daddr[15], h_port);
-
-            int toplam_baslik = 54 + 8;
-            payload_yazdir(packet + toplam_baslik, pkthdr->len - toplam_baslik);
+        else if (next_header == 17)
+        {
+            printf("[IPv6/UDP] ");
+            ipv6_adres_yazdir(ip6->saddr);
+            printf(" -> ");
+            ipv6_adres_yazdir(ip6->daddr);
+            printf(" | HopLimit=%u | PayloadLen=%u B | NextHeader=%u | FlowLabel=%u",
+                   ip6->hop_limit, ipv6_payload, next_header,
+                   byte_cevir32(ip6->ver_tc_fl) & 0x000FFFFFu);
+            udp_analiz(packet + offset, pkthdr->caplen - offset, kalan);
         }
         else if (ip6->next_header == 58)
         { // IPv6 -> ICMPv6
