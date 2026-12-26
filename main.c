@@ -296,6 +296,31 @@ static const char *udp_servis(uint16_t port)
     }
 }
 
+// UDP 53: sadece sabit DNS basligini oku, sorgu adlarini kaydetme.
+static unsigned dns_u16(const u_char *p)
+{
+    return ((unsigned)p[0] << 8) | p[1];
+}
+
+static void dns_baslik(const u_char *p, uint32_t yakalanan, uint32_t boyut)
+{
+    if (boyut < 12 || yakalanan < 12)
+    {
+        printf(" | DNS? Eksik baslik");
+        return;
+    }
+    unsigned f = dns_u16(p + 2);
+    printf(" | DNS? %s ID=0x%04X Opcode=%u",
+           (f & 0x8000u) ? "Response" : "Query",
+           dns_u16(p), (f >> 11) & 15u);
+    printf(" AA=%u TC=%u RD=%u RA=%u RCODE=%u",
+           (f >> 10) & 1u, (f >> 9) & 1u, (f >> 8) & 1u,
+           (f >> 7) & 1u, f & 15u);
+    printf(" QD=%u AN=%u NS=%u AR=%u",
+           dns_u16(p + 4), dns_u16(p + 6),
+           dns_u16(p + 8), dns_u16(p + 10));
+}
+
 // IPv4 ve IPv6 icin ortak UDP baslik analizi.
 static void udp_analiz(const u_char *veri, uint32_t yakalanan, uint32_t ip_verisi)
 {
@@ -323,6 +348,8 @@ static void udp_analiz(const u_char *veri, uint32_t yakalanan, uint32_t ip_veris
     printf(" | Length=%u B | Header=8 B | Payload=%u B | Checksum=0x%04X",
            (unsigned)uzunluk, (unsigned)(uzunluk - sizeof udp),
            (unsigned)byte_cevir(udp.check));
+    if (kaynak == 53 || hedef == 53)
+        dns_baslik(veri + sizeof udp, yakalanan - sizeof udp, uzunluk - sizeof udp);
     if (yakalanan < uzunluk) printf(" | [Kismi yakalama]");
     printf("\n");
 }
@@ -375,7 +402,20 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
     // DURUM 1: ARP PAKETİ (0x0806)
     if (etype == 0x0806)
     {
-        struct arp_header *arp = (struct arp_header *)(packet + 14);
+        struct arp_header arp_kopya;
+        if (pkthdr->caplen < 14 + sizeof arp_kopya)
+        {
+            printf("[ARP] Eksik baslik\n");
+            return;
+        }
+        memcpy(&arp_kopya, packet + 14, sizeof arp_kopya);
+        struct arp_header *arp = &arp_kopya;
+        if (byte_cevir(arp->donanim_tipi) != 1 || byte_cevir(arp->protokol_tipi) != 0x0800 ||
+            arp->mac_uzunlugu != 6 || arp->ip_uzunlugu != 4)
+        {
+            printf("[ARP] Desteklenmeyen adres bicimi\n");
+            return;
+        }
         unsigned short op = byte_cevir(arp->islem_kodu);
 
         if (op == 1)
