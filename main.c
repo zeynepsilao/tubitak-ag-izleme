@@ -296,12 +296,75 @@ static const char *udp_servis(uint16_t port)
     }
 }
 
-// UDP 53: sadece sabit DNS basligini oku, sorgu adlarini kaydetme.
-static unsigned dns_u16(const u_char *p)
+// Ag bayt sirasinda 16 bitlik alan oku.
+static unsigned ag_u16(const u_char *p)
 {
     return ((unsigned)p[0] << 8) | p[1];
 }
 
+static const char *icmp_tur(int v6, unsigned tur)
+{
+    if (v6)
+    {
+        switch (tur)
+        {
+        case 1: return "Destination Unreachable";
+        case 2: return "Packet Too Big";
+        case 3: return "Time Exceeded";
+        case 4: return "Parameter Problem";
+        case 128: return "Echo Request";
+        case 129: return "Echo Reply";
+        case 133: return "Router Solicitation";
+        case 134: return "Router Advertisement";
+        case 135: return "Neighbor Solicitation";
+        case 136: return "Neighbor Advertisement";
+        case 137: return "Redirect";
+        default: return "Other";
+        }
+    }
+    switch (tur)
+    {
+    case 0: return "Echo Reply";
+    case 3: return "Destination Unreachable";
+    case 5: return "Redirect";
+    case 8: return "Echo Request";
+    case 11: return "Time Exceeded";
+    case 12: return "Parameter Problem";
+    default: return "Other";
+    }
+}
+
+static void icmp_analiz(const u_char *p, uint32_t yakalanan, uint32_t boyut, int v6)
+{
+    if (boyut < 4 || yakalanan < 4)
+    {
+        printf(" | Eksik ICMP basligi\n");
+        return;
+    }
+    unsigned tur = p[0], kod = p[1];
+    printf(" | %s Type=%u Code=%u Checksum=0x%04X",
+           icmp_tur(v6, tur), tur, kod, ag_u16(p + 2));
+    int echo = v6 ? (tur == 128 || tur == 129) : (tur == 0 || tur == 8);
+    unsigned gereken = 8;
+    if (v6 && tur == 134) gereken = 16;
+    if (v6 && (tur == 135 || tur == 136)) gereken = 24;
+    if (v6 && tur == 137) gereken = 40;
+    if (boyut < gereken || yakalanan < gereken)
+    {
+        printf(" | Eksik ICMP mesaji\n");
+        return;
+    }
+    if (echo && kod == 0)
+        printf(" ID=%u Seq=%u Data=%u B", ag_u16(p + 4), ag_u16(p + 6), boyut - 8u);
+    else if (v6 && tur == 2 && kod == 0)
+        printf(" MTU=%u", (ag_u16(p + 4) << 16) | ag_u16(p + 6));
+    else if (!v6 && tur == 3 && kod == 4)
+        printf(" NextHopMTU=%u", ag_u16(p + 6));
+    if (yakalanan < boyut) printf(" | [Kismi yakalama]");
+    printf("\n");
+}
+
+// UDP 53: sadece sabit DNS basligini oku, sorgu adlarini kaydetme.
 static void dns_baslik(const u_char *p, uint32_t yakalanan, uint32_t boyut)
 {
     if (boyut < 12 || yakalanan < 12)
@@ -309,16 +372,16 @@ static void dns_baslik(const u_char *p, uint32_t yakalanan, uint32_t boyut)
         printf(" | DNS? Eksik baslik");
         return;
     }
-    unsigned f = dns_u16(p + 2);
+    unsigned f = ag_u16(p + 2);
     printf(" | DNS? %s ID=0x%04X Opcode=%u",
            (f & 0x8000u) ? "Response" : "Query",
-           dns_u16(p), (f >> 11) & 15u);
+           ag_u16(p), (f >> 11) & 15u);
     printf(" AA=%u TC=%u RD=%u RA=%u RCODE=%u",
            (f >> 10) & 1u, (f >> 9) & 1u, (f >> 8) & 1u,
            (f >> 7) & 1u, f & 15u);
     printf(" QD=%u AN=%u NS=%u AR=%u",
-           dns_u16(p + 4), dns_u16(p + 6),
-           dns_u16(p + 8), dns_u16(p + 10));
+           ag_u16(p + 4), ag_u16(p + 6),
+           ag_u16(p + 8), ag_u16(p + 10));
 }
 
 // IPv4 ve IPv6 icin ortak UDP baslik analizi.
@@ -545,9 +608,12 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
         // IPv4 -> ICMP (1)
         else if (ip->protocol == 1)
         {
-            printf("[IPv4/ICMP]   %d.%d.%d.%d -> %d.%d.%d.%d (Ping / Kontrol Mesaji)\n",
+            printf("[IPv4/ICMP] %u.%u.%u.%u -> %u.%u.%u.%u | TTL=%u",
                    ip->saddr[0], ip->saddr[1], ip->saddr[2], ip->saddr[3],
-                   ip->daddr[0], ip->daddr[1], ip->daddr[2], ip->daddr[3]);
+                   ip->daddr[0], ip->daddr[1], ip->daddr[2], ip->daddr[3], ip->ttl);
+            uint32_t baslangic = 14 + ip_len;
+            icmp_analiz(packet + baslangic, pkthdr->caplen - baslangic,
+                        ip_toplam - ip_len, 0);
         }
         // IPv4 -> IGMP (2)
         else if (ip->protocol == 2)
@@ -705,11 +771,14 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
                    byte_cevir32(ip6->ver_tc_fl) & 0x000FFFFFu);
             udp_analiz(packet + offset, pkthdr->caplen - offset, kalan);
         }
-        else if (ip6->next_header == 58)
-        { // IPv6 -> ICMPv6
-            printf("[IPv6/ICMPv6] %02x%02x:..:%02x%02x -> %02x%02x:..:%02x%02x\n",
-                   ip6->saddr[0], ip6->saddr[1], ip6->saddr[14], ip6->saddr[15],
-                   ip6->daddr[0], ip6->daddr[1], ip6->daddr[14], ip6->daddr[15]);
+        else if (next_header == 58)
+        {
+            printf("[IPv6/ICMPv6] ");
+            ipv6_adres_yazdir(ip6->saddr);
+            printf(" -> ");
+            ipv6_adres_yazdir(ip6->daddr);
+            printf(" | HopLimit=%u", ip6->hop_limit);
+            icmp_analiz(packet + offset, pkthdr->caplen - offset, kalan, 1);
         }
         else
         {
