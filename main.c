@@ -66,19 +66,7 @@ struct ethernet_header
     unsigned short eth_type;
 };
 
-// 2. ARP BAŞLIĞI (28 Byte)
-struct arp_header
-{
-    unsigned short donanim_tipi;
-    unsigned short protokol_tipi;
-    unsigned char mac_uzunlugu;
-    unsigned char ip_uzunlugu;
-    unsigned short islem_kodu; // 1 = İstek, 2 = Cevap
-    unsigned char gonderen_mac[6];
-    unsigned char gonderen_ip[4];
-    unsigned char hedef_mac[6];
-    unsigned char hedef_ip[4];
-};
+// 2. ARP alanlari arp_analiz icinde bayt bazinda okunur.
 
 // 3. IPv4 BAŞLIĞI
 struct ip_header
@@ -417,6 +405,43 @@ static void udp_analiz(const u_char *veri, uint32_t yakalanan, uint32_t ip_veris
     printf("\n");
 }
 
+static void arp_adres(const char *etiket, const u_char *mac, const u_char *ip)
+{
+    printf(" | %s IP=%u.%u.%u.%u MAC=%02X:%02X:%02X:%02X:%02X:%02X",
+           etiket, ip[0], ip[1], ip[2], ip[3],
+           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+
+static void arp_analiz(const u_char *p, uint32_t n)
+{
+    if (n < 8)
+    {
+        printf("[ARP] Eksik baslik (%u/8 B)\n", n);
+        return;
+    }
+
+    unsigned donanim = ag_u16(p), protokol = ag_u16(p + 2);
+    unsigned hlen = p[4], plen = p[5], op = ag_u16(p + 6);
+    const char *tur = op == 1 ? "Request" : op == 2 ? "Reply" : "Other";
+    printf("[ARP] %s Opcode=%u HTYPE=%u PTYPE=0x%04X HLEN=%u PLEN=%u",
+           tur, op, donanim, protokol, hlen, plen);
+    if (donanim != 1 || protokol != 0x0800 || hlen != 6 || plen != 4)
+    {
+        printf(" | Desteklenmeyen adres bicimi\n");
+        return;
+    }
+    if (n < 28)
+    {
+        printf(" | Eksik adresler (%u/28 B)\n", n);
+        return;
+    }
+
+    // Ethernet/IPv4 ARP: SHA, SPA, THA, TPA. Ethernet hedefi THA ile ayni olmayabilir.
+    arp_adres("Sender", p + 8, p + 14);
+    arp_adres("Target", p + 18, p + 24);
+    printf("\n");
+}
+
 void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char *packet)
 {
 
@@ -465,39 +490,7 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
     // DURUM 1: ARP PAKETİ (0x0806)
     if (etype == 0x0806)
     {
-        struct arp_header arp_kopya;
-        if (pkthdr->caplen < 14 + sizeof arp_kopya)
-        {
-            printf("[ARP] Eksik baslik\n");
-            return;
-        }
-        memcpy(&arp_kopya, packet + 14, sizeof arp_kopya);
-        struct arp_header *arp = &arp_kopya;
-        if (byte_cevir(arp->donanim_tipi) != 1 || byte_cevir(arp->protokol_tipi) != 0x0800 ||
-            arp->mac_uzunlugu != 6 || arp->ip_uzunlugu != 4)
-        {
-            printf("[ARP] Desteklenmeyen adres bicimi\n");
-            return;
-        }
-        unsigned short op = byte_cevir(arp->islem_kodu);
-
-        if (op == 1)
-        {
-            printf("[ARP Istegi]  Kimde %d.%d.%d.%d var? (Soran: %d.%d.%d.%d)\n",
-                   arp->hedef_ip[0], arp->hedef_ip[1], arp->hedef_ip[2], arp->hedef_ip[3],
-                   arp->gonderen_ip[0], arp->gonderen_ip[1], arp->gonderen_ip[2], arp->gonderen_ip[3]);
-        }
-        else if (op == 2)
-        {
-            printf("[ARP Cevabi]  %d.%d.%d.%d su MAC adresindedir: %02X:%02X:%02X:%02X:%02X:%02X\n",
-                   arp->gonderen_ip[0], arp->gonderen_ip[1], arp->gonderen_ip[2], arp->gonderen_ip[3],
-                   arp->gonderen_mac[0], arp->gonderen_mac[1], arp->gonderen_mac[2],
-                   arp->gonderen_mac[3], arp->gonderen_mac[4], arp->gonderen_mac[5]);
-        }
-        else
-        {
-            printf("[ARP]         Islem Kodu: %d\n", op);
-        }
+        arp_analiz(packet + 14, pkthdr->caplen - 14);
     }
     // DURUM 2: IPv4 PAKETI (0x0800)
     else if (etype == 0x0800)
@@ -863,7 +856,13 @@ int main(int argc, char *argv[])
 
     pcap_freealldevs(alldevs);
 
-    printf("Tum ag trafigi ve icerikler dinleniyor... (Durdurmak icin Ctrl+C)\n\n");
+    if (pcap_datalink(handle) != DLT_EN10MB)
+    {
+        fprintf(stderr, "Bu kart Ethernet cercevesi sunmuyor. Baska bir kart secin.\n");
+        pcap_close(handle);
+        return 1;
+    }
+    printf("Paket basliklari dinleniyor (50 paket veya Ctrl+C)\n\n");
     pcap_loop(handle, 50, packet_handler, NULL);
 
     pcap_close(handle);
