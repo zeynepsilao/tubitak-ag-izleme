@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import Tablo from "./Tablo";
 import { protokoller, paketler } from "../veri";
 
-function CanliKayit({ gorunur }) {
+function CanliKayit({ gorunur, grafikYaz }) {
   const [kod, kaydet] = useState(null);
   const bag = useRef(null);
   const [kartlar, listele] = useState([]);
@@ -22,6 +22,8 @@ function CanliKayit({ gorunur }) {
     let hata = false;
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
+      if (m.grafik) grafikYaz(m.grafik);
+      if (m.silindi) grafikYaz(null);
       if (m.kod) kaydet(m.kod);
       if (m.toplam != null) say(m.toplam);
       if (m.silindi) {
@@ -54,6 +56,7 @@ function CanliKayit({ gorunur }) {
       }
     };
     ws.onclose = () => {
+      grafikYaz(null);
       calis(false);
       beklet(false);
       kaydet(null);
@@ -66,7 +69,7 @@ function CanliKayit({ gorunur }) {
       ws.onmessage = ws.onclose = null;
       ws.close();
     };
-  }, []);
+  }, [grafikYaz]);
 
   useEffect(() => {
     if (!aktif && !kod) return;
@@ -227,6 +230,7 @@ function CanliKayit({ gorunur }) {
 
 export default function AgPaketleriAnalizi({
   gorunur,
+  grafikYaz,
   liste,
   protokol,
   sec,
@@ -242,7 +246,7 @@ export default function AgPaketleriAnalizi({
           {canli ? "Örnek verilere dön" : "Canlı paketlere dön"}
         </button>
       </div>}
-      <CanliKayit gorunur={gorunur && canli} />
+      <CanliKayit grafikYaz={grafikYaz} gorunur={gorunur && canli} />
       {gorunur && !canli && (
         <>
           <div className="arac">
