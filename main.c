@@ -2,6 +2,7 @@
 #define HAVE_REMOTE
 
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <time.h>
@@ -20,33 +21,79 @@ unsigned short byte_cevir(unsigned short deger)
     return (deger >> 8) | (deger << 8);
 }
 
-// TCP bayraklarini okunabilir sekilde yazdirir
+// --json: her paket tek satir. Normal calistirmada eski terminal ciktisi korunur.
+static int json_modu;
+static char bilgi[2048];
+static size_t kullanilan;
+static const char *json_protokol;
+
+static void log_yaz(const char *fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    if (!json_modu)
+        vprintf(fmt, args);
+    else
+    {
+        size_t kalan = sizeof bilgi - kullanilan;
+        int n = vsnprintf(bilgi + kullanilan, kalan, fmt, args);
+        if (n > 0) kullanilan += (size_t)n < kalan ? (size_t)n : kalan - 1;
+    }
+    va_end(args);
+}
+
+static void json_metin(const char *s)
+{
+    putchar('"');
+    for (const unsigned char *p = (const unsigned char *)s; *p; ++p)
+    {
+        if (*p == '"' || *p == '\\') putchar('\\');
+        if (*p < 32) printf("\\u%04x", (unsigned)*p);
+        else putchar(*p);
+    }
+    putchar('"');
+}
+
+static void json_adres(const char *alan, const u_char *p, unsigned boyut)
+{
+    if (!json_modu) return;
+    printf(",\"%s\":\"", alan);
+    if (boyut == 4)
+        printf("%u.%u.%u.%u", p[0], p[1], p[2], p[3]);
+    else if (boyut == 6)
+        printf("%02X:%02X:%02X:%02X:%02X:%02X", p[0],p[1],p[2],p[3],p[4],p[5]);
+    else
+        for (unsigned i = 0; i < 16; i += 2)
+            printf("%s%02x%02x", i ? ":" : "", p[i], p[i+1]);
+    putchar('"');
+}
+
 void tcp_flags_yazdir(uint8_t flags)
 {
 
-    printf("[");
+    log_yaz("[");
 
     if (flags & 0x01)
-        printf("FIN ");
+        log_yaz("FIN ");
     if (flags & 0x02)
-        printf("SYN ");
+        log_yaz("SYN ");
     if (flags & 0x04)
-        printf("RST ");
+        log_yaz("RST ");
     if (flags & 0x08)
-        printf("PSH ");
+        log_yaz("PSH ");
     if (flags & 0x10)
-        printf("ACK ");
+        log_yaz("ACK ");
     if (flags & 0x20)
-        printf("URG ");
+        log_yaz("URG ");
     if (flags & 0x40)
-        printf("ECE ");
+        log_yaz("ECE ");
     if (flags & 0x80)
-        printf("CWR ");
+        log_yaz("CWR ");
 
     if (flags == 0)
-        printf("NONE");
+        log_yaz("NONE");
 
-    printf("]");
+    log_yaz("]");
 }
 
 // 32 bitlik sayilarin byte sirasini cevirir
@@ -149,23 +196,23 @@ void payload_yazdir(const u_char *payload, int uzunluk)
     if (uzunluk <= 0)
         return; // İçinde veri yoksa alt satır açma
 
-    printf("   └── [Payload (%d B)]: ", uzunluk);
+    log_yaz("   └── [Payload (%d B)]: ", uzunluk);
     int sinir = (uzunluk > 120) ? 120 : uzunluk;
 
     for (int i = 0; i < sinir; i++)
     {
         if (payload[i] >= 32 && payload[i] <= 126)
         {
-            printf("%c", payload[i]);
+            log_yaz("%c", payload[i]);
         }
         else
         {
-            printf(".");
+            log_yaz(".");
         }
     }
     if (uzunluk > 120)
-        printf("...");
-    printf("\n");
+        log_yaz("...");
+    log_yaz("\n");
 }
 
 // IPv4 ve IPv6 icin ortak TCP analiz fonksiyonu
@@ -174,12 +221,13 @@ void tcp_analiz(const u_char *tcp_verisi,
                 uint32_t tcp_toplam_uzunluk)
 {
 
+    json_protokol = "TCP";
     // Minimum TCP basligi 20 byte olmalidir
     if (yakalanan_uzunluk < 20 ||
         tcp_toplam_uzunluk < 20)
     {
 
-        printf("[TCP] Eksik TCP basligi\n");
+        log_yaz("[TCP] Eksik TCP basligi\n");
         return;
     }
 
@@ -206,7 +254,7 @@ void tcp_analiz(const u_char *tcp_verisi,
         tcp_baslik_uzunlugu > tcp_toplam_uzunluk)
     {
 
-        printf("[TCP] Gecersiz TCP baslik uzunlugu\n");
+        log_yaz("[TCP] Gecersiz TCP baslik uzunlugu\n");
         return;
     }
 
@@ -227,26 +275,29 @@ void tcp_analiz(const u_char *tcp_verisi,
         servis = servis_adi_bul(kaynak_port);
     }
 
+    if (json_modu)
+        printf(",\"sport\":%u,\"dport\":%u,\"seq\":%u,\"ack\":%u,\"win\":%u,\"tcp_flags\":%u,\"tcp_len\":%u",
+               kaynak_port, hedef_port, seq, ack, window, tcp.flags, payload_uzunlugu);
     // TCP detaylarini yazdir
-    printf(" | TCP %u -> %u %s ",
+    log_yaz(" | TCP %u -> %u %s ",
            kaynak_port, hedef_port, servis);
 
     tcp_flags_yazdir(tcp.flags);
 
-    printf(" Seq=%u", seq);
-    printf(" Ack=%u", ack);
-    printf(" Win=%u", window);
-    printf(" Len=%u", payload_uzunlugu);
-    printf(" Header=%u B", tcp_baslik_uzunlugu);
-    printf(" Checksum=0x%04X", checksum);
-    printf(" Urgent=%u", urgent);
+    log_yaz(" Seq=%u", seq);
+    log_yaz(" Ack=%u", ack);
+    log_yaz(" Win=%u", window);
+    log_yaz(" Len=%u", payload_uzunlugu);
+    log_yaz(" Header=%u B", tcp_baslik_uzunlugu);
+    log_yaz(" Checksum=0x%04X", checksum);
+    log_yaz(" Urgent=%u", urgent);
 
     if (yakalanan_uzunluk < tcp_toplam_uzunluk)
     {
-        printf(" [Kismi yakalama]");
+        log_yaz(" [Kismi yakalama]");
     }
 
-    printf("\n");
+    log_yaz("\n");
 }
 
 // IPv6 adresinin tamamini yazdirir
@@ -256,13 +307,13 @@ void ipv6_adres_yazdir(const unsigned char *adres)
     for (int i = 0; i < 16; i += 2)
     {
 
-        printf("%02x%02x",
+        log_yaz("%02x%02x",
                adres[i],
                adres[i + 1]);
 
         if (i < 14)
         {
-            printf(":");
+            log_yaz(":");
         }
     }
 }
@@ -324,13 +375,15 @@ static const char *icmp_tur(int v6, unsigned tur)
 
 static void icmp_analiz(const u_char *p, uint32_t yakalanan, uint32_t boyut, int v6)
 {
+    json_protokol = v6 ? "ICMPv6" : "ICMP";
     if (boyut < 4 || yakalanan < 4)
     {
-        printf(" | Eksik ICMP basligi\n");
+        log_yaz(" | Eksik ICMP basligi\n");
         return;
     }
     unsigned tur = p[0], kod = p[1];
-    printf(" | %s Type=%u Code=%u Checksum=0x%04X",
+    if (json_modu) printf(",\"type\":%u,\"code\":%u", tur, kod);
+    log_yaz(" | %s Type=%u Code=%u Checksum=0x%04X",
            icmp_tur(v6, tur), tur, kod, ag_u16(p + 2));
     int echo = v6 ? (tur == 128 || tur == 129) : (tur == 0 || tur == 8);
     unsigned gereken = 8;
@@ -339,17 +392,17 @@ static void icmp_analiz(const u_char *p, uint32_t yakalanan, uint32_t boyut, int
     if (v6 && tur == 137) gereken = 40;
     if (boyut < gereken || yakalanan < gereken)
     {
-        printf(" | Eksik ICMP mesaji\n");
+        log_yaz(" | Eksik ICMP mesaji\n");
         return;
     }
     if (echo && kod == 0)
-        printf(" ID=%u Seq=%u Data=%u B", ag_u16(p + 4), ag_u16(p + 6), boyut - 8u);
+        log_yaz(" ID=%u Seq=%u Data=%u B", ag_u16(p + 4), ag_u16(p + 6), boyut - 8u);
     else if (v6 && tur == 2 && kod == 0)
-        printf(" MTU=%u", (ag_u16(p + 4) << 16) | ag_u16(p + 6));
+        log_yaz(" MTU=%u", (ag_u16(p + 4) << 16) | ag_u16(p + 6));
     else if (!v6 && tur == 3 && kod == 4)
-        printf(" NextHopMTU=%u", ag_u16(p + 6));
-    if (yakalanan < boyut) printf(" | [Kismi yakalama]");
-    printf("\n");
+        log_yaz(" NextHopMTU=%u", ag_u16(p + 6));
+    if (yakalanan < boyut) log_yaz(" | [Kismi yakalama]");
+    log_yaz("\n");
 }
 
 // UDP 53: sadece sabit DNS basligini oku, sorgu adlarini kaydetme.
@@ -357,17 +410,20 @@ static void dns_baslik(const u_char *p, uint32_t yakalanan, uint32_t boyut)
 {
     if (boyut < 12 || yakalanan < 12)
     {
-        printf(" | DNS? Eksik baslik");
+        log_yaz(" | DNS? Eksik baslik");
         return;
     }
     unsigned f = ag_u16(p + 2);
-    printf(" | DNS? %s ID=0x%04X Opcode=%u",
+    if (json_modu)
+        printf(",\"dns_id\":%u,\"dns_response\":%u,\"rcode\":%u,\"questions\":%u,\"answers\":%u",
+               ag_u16(p), f >> 15, f & 15u, ag_u16(p + 4), ag_u16(p + 6));
+    log_yaz(" | DNS? %s ID=0x%04X Opcode=%u",
            (f & 0x8000u) ? "Response" : "Query",
            ag_u16(p), (f >> 11) & 15u);
-    printf(" AA=%u TC=%u RD=%u RA=%u RCODE=%u",
+    log_yaz(" AA=%u TC=%u RD=%u RA=%u RCODE=%u",
            (f >> 10) & 1u, (f >> 9) & 1u, (f >> 8) & 1u,
            (f >> 7) & 1u, f & 15u);
-    printf(" QD=%u AN=%u NS=%u AR=%u",
+    log_yaz(" QD=%u AN=%u NS=%u AR=%u",
            ag_u16(p + 4), ag_u16(p + 6),
            ag_u16(p + 8), ag_u16(p + 10));
 }
@@ -375,11 +431,12 @@ static void dns_baslik(const u_char *p, uint32_t yakalanan, uint32_t boyut)
 // IPv4 ve IPv6 icin ortak UDP baslik analizi.
 static void udp_analiz(const u_char *veri, uint32_t yakalanan, uint32_t ip_verisi)
 {
+    json_protokol = "UDP";
     struct udp_header udp;
     _Static_assert(sizeof udp == 8, "UDP basligi 8 bayt olmali");
     if (yakalanan < sizeof udp || ip_verisi < sizeof udp)
     {
-        printf(" | [UDP] Eksik baslik\n");
+        log_yaz(" | [UDP] Eksik baslik\n");
         return;
     }
     memcpy(&udp, veri, sizeof udp);
@@ -388,26 +445,28 @@ static void udp_analiz(const u_char *veri, uint32_t yakalanan, uint32_t ip_veris
     uint16_t uzunluk = byte_cevir(udp.uzunluk);
     if (uzunluk < sizeof udp || uzunluk > ip_verisi)
     {
-        printf(" | [UDP] Gecersiz uzunluk: %u\n", (unsigned)uzunluk);
+        log_yaz(" | [UDP] Gecersiz uzunluk: %u\n", (unsigned)uzunluk);
         return;
     }
 
+    if (json_modu)
+        printf(",\"sport\":%u,\"dport\":%u,\"udp_length\":%u", kaynak, hedef, uzunluk);
     const char *servis = udp_servis(hedef);
     if (!servis) servis = udp_servis(kaynak);
-    printf(" | UDP %u -> %u", (unsigned)kaynak, (unsigned)hedef);
-    if (servis) printf(" (%s)", servis);
-    printf(" | Length=%u B | Header=8 B | Payload=%u B | Checksum=0x%04X",
+    log_yaz(" | UDP %u -> %u", (unsigned)kaynak, (unsigned)hedef);
+    if (servis) log_yaz(" (%s)", servis);
+    log_yaz(" | Length=%u B | Header=8 B | Payload=%u B | Checksum=0x%04X",
            (unsigned)uzunluk, (unsigned)(uzunluk - sizeof udp),
            (unsigned)byte_cevir(udp.check));
     if (kaynak == 53 || hedef == 53)
         dns_baslik(veri + sizeof udp, yakalanan - sizeof udp, uzunluk - sizeof udp);
-    if (yakalanan < uzunluk) printf(" | [Kismi yakalama]");
-    printf("\n");
+    if (yakalanan < uzunluk) log_yaz(" | [Kismi yakalama]");
+    log_yaz("\n");
 }
 
 static void arp_adres(const char *etiket, const u_char *mac, const u_char *ip)
 {
-    printf(" | %s IP=%u.%u.%u.%u MAC=%02X:%02X:%02X:%02X:%02X:%02X",
+    log_yaz(" | %s IP=%u.%u.%u.%u MAC=%02X:%02X:%02X:%02X:%02X:%02X",
            etiket, ip[0], ip[1], ip[2], ip[3],
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 }
@@ -416,30 +475,34 @@ static void arp_analiz(const u_char *p, uint32_t n)
 {
     if (n < 8)
     {
-        printf("[ARP] Eksik baslik (%u/8 B)\n", n);
+        log_yaz("[ARP] Eksik baslik (%u/8 B)\n", n);
         return;
     }
 
     unsigned donanim = ag_u16(p), protokol = ag_u16(p + 2);
     unsigned hlen = p[4], plen = p[5], op = ag_u16(p + 6);
     const char *tur = op == 1 ? "Request" : op == 2 ? "Reply" : "Other";
-    printf("[ARP] %s Opcode=%u HTYPE=%u PTYPE=0x%04X HLEN=%u PLEN=%u",
+    log_yaz("[ARP] %s Opcode=%u HTYPE=%u PTYPE=0x%04X HLEN=%u PLEN=%u",
            tur, op, donanim, protokol, hlen, plen);
     if (donanim != 1 || protokol != 0x0800 || hlen != 6 || plen != 4)
     {
-        printf(" | Desteklenmeyen adres bicimi\n");
+        log_yaz(" | Desteklenmeyen adres bicimi\n");
         return;
     }
     if (n < 28)
     {
-        printf(" | Eksik adresler (%u/28 B)\n", n);
+        log_yaz(" | Eksik adresler (%u/28 B)\n", n);
         return;
     }
 
     // Ethernet/IPv4 ARP: SHA, SPA, THA, TPA. Ethernet hedefi THA ile ayni olmayabilir.
+    json_adres("src", p + 14, 4);
+    json_adres("dst", p + 24, 4);
+    json_adres("sender_mac", p + 8, 6);
+    json_adres("target_mac", p + 18, 6);
     arp_adres("Sender", p + 8, p + 14);
     arp_adres("Target", p + 18, p + 24);
-    printf("\n");
+    log_yaz("\n");
 }
 
 void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char *packet)
@@ -447,14 +510,13 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
 
     (void)user;
 
+    paket_no++;
     // Ethernet basligi icin yeterli veri var mi?
     if (pkthdr->caplen < 14)
     {
+        log_yaz("Eksik Ethernet basligi\n");
         return;
     }
-
-    // Paket numarasi
-    paket_no++;
 
     // Mikrosaniye cinsinden yakalama zamani
     int64_t simdiki_zaman_us =
@@ -471,7 +533,8 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
     double gecen_zaman =
         (simdiki_zaman_us - ilk_zaman_us) / 1000000.0;
 
-    printf("[No: %llu] [Time: %.6f s] [Captured: %u B] | ",
+    if (json_modu) printf(",\"time\":%.6f", gecen_zaman);
+    log_yaz("[No: %llu] [Time: %.6f s] [Captured: %u B] | ",
            paket_no,
            gecen_zaman,
            pkthdr->caplen);
@@ -480,7 +543,7 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
     unsigned short etype = byte_cevir(eth->eth_type);
 
     // Ortak Bilgi: Paket Boyutu ve Kaynak -> Hedef MAC Adresleri (EKSİKSİZ)
-    printf("[%4d B] MAC: %02X:%02X:%02X:%02X:%02X:%02X -> %02X:%02X:%02X:%02X:%02X:%02X | ",
+    log_yaz("[%4d B] MAC: %02X:%02X:%02X:%02X:%02X:%02X -> %02X:%02X:%02X:%02X:%02X:%02X | ",
            pkthdr->len,
            eth->kaynak_mac[0], eth->kaynak_mac[1], eth->kaynak_mac[2],
            eth->kaynak_mac[3], eth->kaynak_mac[4], eth->kaynak_mac[5],
@@ -490,6 +553,7 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
     // DURUM 1: ARP PAKETİ (0x0806)
     if (etype == 0x0806)
     {
+        json_protokol = "ARP";
         arp_analiz(packet + 14, pkthdr->caplen - 14);
     }
     // DURUM 2: IPv4 PAKETI (0x0800)
@@ -499,7 +563,7 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
         // Ethernet + minimum IPv4 basligi kontrolu
         if (pkthdr->caplen < 34)
         {
-            printf("[IPv4] Eksik paket\n");
+            log_yaz("[IPv4] Eksik paket\n");
             return;
         }
 
@@ -523,16 +587,20 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
             pkthdr->caplen < 14 + ip_len)
         {
 
-            printf("[IPv4] Gecersiz IP basligi\n");
+            log_yaz("[IPv4] Gecersiz IP basligi\n");
             return;
         }
 
+        json_protokol = "IPv4";
+        json_adres("src", ip->saddr, 4);
+        json_adres("dst", ip->daddr, 4);
+        if (json_modu) printf(",\"ip\":4,\"ttl\":%u", ip->ttl);
         // Fragment kontrolu
         uint16_t fragment = byte_cevir(ip->frag_off);
 
         if ((fragment & 0x3FFF) != 0)
         {
-            printf("[IPv4] Parcalanmis IP paketi\n");
+            log_yaz("[IPv4] Parcalanmis IP paketi\n");
             return;
         }
 
@@ -540,33 +608,33 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
         if (ip->protocol == 6)
         {
 
-            printf("[IPv4/TCP] ");
+            log_yaz("[IPv4/TCP] ");
 
             // Kaynak IP
-            printf("%u.%u.%u.%u",
+            log_yaz("%u.%u.%u.%u",
                    ip->saddr[0], ip->saddr[1],
                    ip->saddr[2], ip->saddr[3]);
 
-            printf(" -> ");
+            log_yaz(" -> ");
 
             // Hedef IP
-            printf("%u.%u.%u.%u",
+            log_yaz("%u.%u.%u.%u",
                    ip->daddr[0], ip->daddr[1],
                    ip->daddr[2], ip->daddr[3]);
 
             // IPv4 detaylari
-            printf(" | TTL=%u", ip->ttl);
+            log_yaz(" | TTL=%u", ip->ttl);
 
-            printf(" | ID=%u",
+            log_yaz(" | ID=%u",
                    byte_cevir(ip->id));
 
-            printf(" | IHL=%u B", ip_len);
+            log_yaz(" | IHL=%u B", ip_len);
 
-            printf(" | TotalLen=%u B", ip_toplam);
+            log_yaz(" | TotalLen=%u B", ip_toplam);
 
-            printf(" | DSCP=%u", ip->tos >> 2);
+            log_yaz(" | DSCP=%u", ip->tos >> 2);
 
-            printf(" | DF=%u",
+            log_yaz(" | DF=%u",
                    (fragment & 0x4000) != 0);
 
             // TCP baslangic noktasi
@@ -589,10 +657,10 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
         // IPv4 -> UDP (17)
         else if (ip->protocol == 17)
         {
-            printf("[IPv4/UDP] %u.%u.%u.%u -> %u.%u.%u.%u",
+            log_yaz("[IPv4/UDP] %u.%u.%u.%u -> %u.%u.%u.%u",
                    ip->saddr[0], ip->saddr[1], ip->saddr[2], ip->saddr[3],
                    ip->daddr[0], ip->daddr[1], ip->daddr[2], ip->daddr[3]);
-            printf(" | TTL=%u | ID=%u | IHL=%u B | TotalLen=%u B | DSCP=%u",
+            log_yaz(" | TTL=%u | ID=%u | IHL=%u B | TotalLen=%u B | DSCP=%u",
                    ip->ttl, byte_cevir(ip->id), ip_len, ip_toplam, ip->tos >> 2);
             uint32_t udp_offset = 14 + ip_len;
             udp_analiz(packet + udp_offset, pkthdr->caplen - udp_offset,
@@ -601,7 +669,7 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
         // IPv4 -> ICMP (1)
         else if (ip->protocol == 1)
         {
-            printf("[IPv4/ICMP] %u.%u.%u.%u -> %u.%u.%u.%u | TTL=%u",
+            log_yaz("[IPv4/ICMP] %u.%u.%u.%u -> %u.%u.%u.%u | TTL=%u",
                    ip->saddr[0], ip->saddr[1], ip->saddr[2], ip->saddr[3],
                    ip->daddr[0], ip->daddr[1], ip->daddr[2], ip->daddr[3], ip->ttl);
             uint32_t baslangic = 14 + ip_len;
@@ -611,14 +679,15 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
         // IPv4 -> IGMP (2)
         else if (ip->protocol == 2)
         {
-            printf("[IPv4/IGMP]   %d.%d.%d.%d -> %d.%d.%d.%d (Multicast Grup Yonetimi)\n",
+            json_protokol = "IGMP";
+            log_yaz("[IPv4/IGMP]   %d.%d.%d.%d -> %d.%d.%d.%d (Multicast Grup Yonetimi)\n",
                    ip->saddr[0], ip->saddr[1], ip->saddr[2], ip->saddr[3],
                    ip->daddr[0], ip->daddr[1], ip->daddr[2], ip->daddr[3]);
         }
         // Diğer IPv4 Protokolleri
         else
         {
-            printf("[IPv4/Diger]  %d.%d.%d.%d -> %d.%d.%d.%d (Protokol No: %d)\n",
+            log_yaz("[IPv4/Diger]  %d.%d.%d.%d -> %d.%d.%d.%d (Protokol No: %d)\n",
                    ip->saddr[0], ip->saddr[1], ip->saddr[2], ip->saddr[3],
                    ip->daddr[0], ip->daddr[1], ip->daddr[2], ip->daddr[3], ip->protocol);
         }
@@ -631,7 +700,7 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
         // Ethernet + IPv6 basligi kontrolu
         if (pkthdr->caplen < 54)
         {
-            printf("[IPv6] Eksik paket\n");
+            log_yaz("[IPv6] Eksik paket\n");
             return;
         }
 
@@ -645,10 +714,14 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
         // IP surum kontrolu
         if ((packet[14] >> 4) != 6)
         {
-            printf("[IPv6] Gecersiz IP surumu\n");
+            log_yaz("[IPv6] Gecersiz IP surumu\n");
             return;
         }
 
+        json_protokol = "IPv6";
+        json_adres("src", ip6->saddr, 16);
+        json_adres("dst", ip6->daddr, 16);
+        if (json_modu) printf(",\"ip\":6,\"hop_limit\":%u", ip6->hop_limit);
         // IPv6 veri uzunlugu
         uint32_t ipv6_payload =
             byte_cevir(ip6->payload_len);
@@ -672,7 +745,7 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
                 pkthdr->caplen - offset < 2)
             {
 
-                printf("[IPv6] Eksik ek baslik\n");
+                log_yaz("[IPv6] Eksik ek baslik\n");
                 return;
             }
 
@@ -695,7 +768,7 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
                     pkthdr->caplen - offset)
             {
 
-                printf("[IPv6] Gecersiz ek baslik\n");
+                log_yaz("[IPv6] Gecersiz ek baslik\n");
                 return;
             }
 
@@ -708,7 +781,7 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
         // IPv6 fragment kontrolu
         if (next_header == 44)
         {
-            printf("[IPv6] Parcalanmis paket\n");
+            log_yaz("[IPv6] Parcalanmis paket\n");
             return;
         }
 
@@ -716,31 +789,31 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
         if (next_header == 6)
         {
 
-            printf("[IPv6/TCP] ");
+            log_yaz("[IPv6/TCP] ");
 
             // Kaynak IPv6 adresi
             ipv6_adres_yazdir(ip6->saddr);
 
-            printf(" -> ");
+            log_yaz(" -> ");
 
             // Hedef IPv6 adresi
             ipv6_adres_yazdir(ip6->daddr);
 
             // IPv6 detaylari
-            printf(" | HopLimit=%u",
+            log_yaz(" | HopLimit=%u",
                    ip6->hop_limit);
 
-            printf(" | PayloadLen=%u B",
+            log_yaz(" | PayloadLen=%u B",
                    ipv6_payload);
 
-            printf(" | NextHeader=%u",
+            log_yaz(" | NextHeader=%u",
                    next_header);
 
             // Flow Label
             uint32_t flow_label =
                 byte_cevir32(ip6->ver_tc_fl) & 0x000FFFFF;
 
-            printf(" | FlowLabel=%u",
+            log_yaz(" | FlowLabel=%u",
                    flow_label);
 
             // Gercekte yakalanan TCP uzunlugu
@@ -755,27 +828,27 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
         }
         else if (next_header == 17)
         {
-            printf("[IPv6/UDP] ");
+            log_yaz("[IPv6/UDP] ");
             ipv6_adres_yazdir(ip6->saddr);
-            printf(" -> ");
+            log_yaz(" -> ");
             ipv6_adres_yazdir(ip6->daddr);
-            printf(" | HopLimit=%u | PayloadLen=%u B | NextHeader=%u | FlowLabel=%u",
+            log_yaz(" | HopLimit=%u | PayloadLen=%u B | NextHeader=%u | FlowLabel=%u",
                    ip6->hop_limit, ipv6_payload, next_header,
                    byte_cevir32(ip6->ver_tc_fl) & 0x000FFFFFu);
             udp_analiz(packet + offset, pkthdr->caplen - offset, kalan);
         }
         else if (next_header == 58)
         {
-            printf("[IPv6/ICMPv6] ");
+            log_yaz("[IPv6/ICMPv6] ");
             ipv6_adres_yazdir(ip6->saddr);
-            printf(" -> ");
+            log_yaz(" -> ");
             ipv6_adres_yazdir(ip6->daddr);
-            printf(" | HopLimit=%u", ip6->hop_limit);
+            log_yaz(" | HopLimit=%u", ip6->hop_limit);
             icmp_analiz(packet + offset, pkthdr->caplen - offset, kalan, 1);
         }
         else
         {
-            printf("[IPv6/Diger]  %02x%02x:..:%02x%02x -> %02x%02x:..:%02x%02x (Next Header: %d)\n",
+            log_yaz("[IPv6/Diger]  %02x%02x:..:%02x%02x -> %02x%02x:..:%02x%02x (Next Header: %d)\n",
                    ip6->saddr[0], ip6->saddr[1], ip6->saddr[14], ip6->saddr[15],
                    ip6->daddr[0], ip6->daddr[1], ip6->daddr[14], ip6->daddr[15], ip6->next_header);
         }
@@ -783,8 +856,35 @@ void packet_handler(u_char *user, const struct pcap_pkthdr *pkthdr, const u_char
     // DURUM 4: DİĞER KATMAN-2 ETHERNET PAKETLERİ
     else
     {
-        printf("[Katman-2]    Ham Ethernet Paketi (EtherType: 0x%04X)\n", etype);
+        log_yaz("[Katman-2]    Ham Ethernet Paketi (EtherType: 0x%04X)\n", etype);
     }
+}
+
+static void paket_ciktisi(u_char *user, const struct pcap_pkthdr *h, const u_char *p)
+{
+    if (!json_modu)
+    {
+        packet_handler(user, h, p);
+        return;
+    }
+    kullanilan = 0;
+    bilgi[0] = '\0';
+    json_protokol = "Ethernet";
+    printf("{\"no\":%llu,\"epoch\":%lld.%06ld,\"length\":%u,\"captured\":%u",
+           paket_no + 1, (long long)h->ts.tv_sec, (long)h->ts.tv_usec,
+           (unsigned)h->len, (unsigned)h->caplen);
+    if (h->caplen >= 14)
+    {
+        json_adres("src_mac", p + 6, 6);
+        json_adres("dst_mac", p, 6);
+    }
+    packet_handler(user, h, p);
+    printf(",\"protocol\":");
+    json_metin(json_protokol);
+    printf(",\"info\":");
+    bilgi[strcspn(bilgi, "\r\n")] = '\0';
+    json_metin(bilgi);
+    puts("}");
 }
 
 int main(int argc, char *argv[])
@@ -802,7 +902,18 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    if (argc > 1)
+    if (argc > 1 && strcmp(argv[1], "--json") == 0)
+    {
+        json_modu = 1;
+        if (argc != 3)
+        {
+            fprintf(stderr, "Kullanim: ag_dinleyici_test.exe --json KART_NO\n");
+            pcap_freealldevs(alldevs);
+            return 1;
+        }
+        secim = atoi(argv[2]);
+    }
+    else if (argc > 1)
     {
         // Eğer program 'ag_dinleyici.exe 5' gibi bir sayıyla açıldıysa direkt onu seç
         secim = atoi(argv[1]);
@@ -836,7 +947,7 @@ int main(int argc, char *argv[])
 
     if (secim < 1 || secim > i)
     {
-        printf("Gecersiz secim.\n");
+        fprintf(stderr, "Gecersiz secim.\n");
         pcap_freealldevs(alldevs);
         return 1;
     }
@@ -844,7 +955,7 @@ int main(int argc, char *argv[])
     for (device = alldevs, i = 0; i < secim - 1; device = device->next, i++)
         ;
 
-    printf("\nDinlenen cihaz: %s\n", device->description);
+    fprintf(stderr, "\nDinlenen cihaz: %s\n", device->description ? device->description : device->name);
 
     handle = pcap_open_live(device->name, 65536, 1, 1000, errbuf);
     if (handle == NULL)
@@ -862,9 +973,10 @@ int main(int argc, char *argv[])
         pcap_close(handle);
         return 1;
     }
-    printf("Paket basliklari dinleniyor (50 paket veya Ctrl+C)\n\n");
-    pcap_loop(handle, 50, packet_handler, NULL);
+    fprintf(stderr, "Paket basliklari dinleniyor (50 paket veya Ctrl+C)\n\n");
+    int sonuc = pcap_loop(handle, 50, paket_ciktisi, NULL);
+    if (sonuc == -1) fprintf(stderr, "%s\n", pcap_geterr(handle));
 
     pcap_close(handle);
-    return 0;
+    return sonuc == -1 ? 1 : 0;
 }
