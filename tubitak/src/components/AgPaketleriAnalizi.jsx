@@ -2,7 +2,8 @@ import { useState, useRef, useEffect } from "react";
 import Tablo from "./Tablo";
 import { protokoller, paketler } from "../veri";
 
-function CanliKayit() {
+function CanliKayit({ gorunur }) {
+  const [kod, kaydet] = useState(null);
   const bag = useRef(null);
   const [kartlar, listele] = useState([]);
   const [kart, sec] = useState("");
@@ -21,6 +22,15 @@ function CanliKayit() {
     let hata = false;
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
+      if (m.kod) kaydet(m.kod);
+      if (m.toplam != null) say(m.toplam);
+      if (m.silindi) {
+        kaydet(null);
+        yaz([]);
+        say(0);
+        goster(null);
+        beklet(false);
+      }
       if (m.kartlar) listele(m.kartlar);
       if (m.durum) {
         bildir(m.durum);
@@ -40,12 +50,13 @@ function CanliKayit() {
       if (m.paketler) {
         const gelen = m.paketler.reverse();
         yaz((eski) => [...gelen, ...eski].slice(0, 500));
-        say(m.toplam);
+
       }
     };
     ws.onclose = () => {
       calis(false);
       beklet(false);
+      kaydet(null);
       listele([]);
       sec("");
       dondur(null);
@@ -57,6 +68,23 @@ function CanliKayit() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!aktif && !kod) return;
+    function uyar(e) {
+      e.preventDefault();
+      e.returnValue = true;
+    }
+    window.addEventListener("beforeunload", uyar);
+    return () => window.removeEventListener("beforeunload", uyar);
+  }, [aktif, kod]);
+
+  function sil() {
+    if (bag.current?.readyState !== WebSocket.OPEN ||
+        !window.confirm("Geçici kayıt silinsin mi? İndirmediğin veriler kaybolacak.")) return;
+    beklet(true);
+    bag.current.send(JSON.stringify({ komut: "sil" }));
+  }
+
   function komut() {
     if (bag.current?.readyState !== WebSocket.OPEN) return;
     beklet(true);
@@ -64,6 +92,14 @@ function CanliKayit() {
     bag.current.send(JSON.stringify({ komut: aktif ? "dur" : "basla", kart }));
   }
 
+  if (!gorunur) {
+    if (!aktif && !kod && !bekle) return null;
+    return <div className="arac">
+      <b>Yerel yakalama · {durum} · {toplam.toLocaleString("tr-TR")} paket</b>
+      {aktif && <button disabled={bekle} onClick={komut}>Durdur</button>}
+      {kod && <span>Kaydetmek için Ağ Paketleri Analizi’ne dön.</span>}
+    </div>;
+  }
   const gorunen = (donuk || satirlar).filter((p) =>
     p.info.toLowerCase().includes(arama.trim().toLowerCase()),
   );
@@ -73,7 +109,7 @@ function CanliKayit() {
         <select
           aria-label="Ağ kartı"
           value={kart}
-          disabled={aktif || bekle}
+          disabled={aktif || bekle || !!kod}
           onChange={(e) => sec(e.target.value)}
         >
           <option value="">Ağ kartı seç</option>
@@ -84,7 +120,7 @@ function CanliKayit() {
           ))}
         </select>
         <button
-          disabled={!kart || bekle}
+          disabled={!kart || bekle || !!kod}
           onClick={komut}
           style={aktif ? { background: "var(--kirmizi)" } : {}}
         >
@@ -97,6 +133,12 @@ function CanliKayit() {
           {donuk ? "Görünümü sürdür" : "Görünümü dondur"}
         </button>
       </div>
+      {kod && <div className="arac">
+        {["jsonl", "pcap"].map(tur =>
+          <a key={tur} style={{color:"inherit", fontWeight:700}} download
+             href={`/indir/${kod}/${tur}`}>{tur.toUpperCase()} kaydet</a>)}
+        <button disabled={bekle} className="ikincil" onClick={sil}>Geçici kaydı sil</button>
+      </div>}
       <div className="satir">
         <b>
           {durum} · {toplam.toLocaleString("tr-TR")} paket
@@ -111,9 +153,9 @@ function CanliKayit() {
       </div>
       <p>
         <small>
-          {donuk ? "Görünüm sabit, yakalama sürüyor. " : ""}Son 500 satır
-          saklanır. Yoğun trafikte bazı satırlar atlanabilir. Bu ekrandan
-          ayrılınca yakalama durur. Diğer bölümler örnek verilerle çalışır.
+          {donuk ? "Görünüm sabit, yakalama sürüyor. " : ""}Tablo ve arama son 500 paketi gösterir. Bölüm değiştirince yakalama sürer.
+          {" "}Loglar ve hassas içerik barındırabilen ham paketler geçici olarak diske yazılır (toplam 1 GiB).
+          {" "}Durdurduktan sonra kaydet. Bağlantı kapanınca geçici kayıt silinir.
         </small>
       </p>
       {detay && (
@@ -184,6 +226,7 @@ function CanliKayit() {
 }
 
 export default function AgPaketleriAnalizi({
+  gorunur,
   liste,
   protokol,
   sec,
@@ -193,17 +236,14 @@ export default function AgPaketleriAnalizi({
   const [canli, degistir] = useState(true);
   return (
     <>
-      <div className="satir">
+      {gorunur && <div className="satir">
         <h2>{canli ? "Ağ kartından yakala" : "Paket trafiği"}</h2>
         <button className="ikincil" onClick={() => degistir(!canli)}>
           {canli ? "Örnek verilere dön" : "Canlı paketlere dön"}
         </button>
-      </div>
-      {canli ? (
-        <>
-          <CanliKayit />
-        </>
-      ) : (
+      </div>}
+      <CanliKayit gorunur={gorunur && canli} />
+      {gorunur && !canli && (
         <>
           <div className="arac">
             <input
