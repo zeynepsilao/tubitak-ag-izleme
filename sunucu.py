@@ -1,5 +1,6 @@
 """Yerel panel. Python 3.11+, tek sunucu işlemi, aynı anda tek yakalama."""
 import asyncio
+from donusturucu import csv_bloklari
 import heapq
 import time
 import psutil
@@ -230,16 +231,23 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
 @app.get("/indir/{kod}/{tur}")
 async def indir(kod: str, tur: str):
     kayit = arsivler.get(kod)
-    if not kayit or tur not in kayit.dosyalar:
+    if not kayit or tur not in ("csv", "pcap", "jsonl"):
         raise HTTPException(404)
-    if tur in kayit.indiriliyor:
-        raise HTTPException(409)
-    kayit.indiriliyor.add(tur)
-    f = kayit.dosyalar[tur]
+    kaynaklar = {"pcap", "jsonl"} if tur == "csv" else {tur}
+    if kaynaklar & kayit.indiriliyor:
+        raise HTTPException(409, "Diğer indirme tamamlandıktan sonra tekrar dene.")
+    kayit.indiriliyor.update(kaynaklar)
 
     async def bloklar():
         try:
-            f.seek(0)
+            for ad in kaynaklar:
+                kayit.dosyalar[ad].seek(0)
+            if tur == "csv":
+                veri = csv_bloklari(kayit.dosyalar["jsonl"], kayit.dosyalar["pcap"], kayit.toplam)
+                while blok := await asyncio.to_thread(next, veri, None):
+                    yield blok
+                return
+            f = kayit.dosyalar[tur]
             kalan = kayit.boy[tur]
             while kalan:
                 veri = await asyncio.to_thread(f.read, min(262144, kalan))
@@ -248,13 +256,18 @@ async def indir(kod: str, tur: str):
                 kalan -= len(veri)
                 yield veri
         finally:
-            kayit.indiriliyor.discard(tur)
+            kayit.indiriliyor.difference_update(kaynaklar)
             if kod not in arsivler:
-                f.close()
+                for ad in kaynaklar:
+                    kayit.dosyalar[ad].close()
 
-    return StreamingResponse(bloklar(), media_type="application/octet-stream", headers={
+    headers = {
         "Content-Disposition": f'attachment; filename="ag-{kod[:8]}.{tur}"',
-        "Cache-Control": "no-store", "Content-Length": str(kayit.boy[tur])})
+        "Cache-Control": "no-store"}
+    if tur != "csv":
+        headers["Content-Length"] = str(kayit.boy[tur])
+    return StreamingResponse(bloklar(), media_type="text/csv" if tur == "csv" else "application/octet-stream",
+                             headers=headers)
 
 
 @app.websocket("/nic")
