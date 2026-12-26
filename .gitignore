@@ -1,0 +1,41 @@
+# Derlenmis dosyalar
+*.exe
+*.o
+*.obj
+*.dll
+
+# Yedek dosyalari
+*_eski.*
+yedek/
+backup/
+
+# React
+node_modules/
+dist/
+build/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Ortam degiskenleri ve API anahtarlari
+.env
+.env.*
+!.env.example
+
+# Ag kayitlari
+*.pcap
+*.pcapng
+*.csv
+*.log
+
+# Raporlar
+*.pdf
+
+# Sistem ve editor dosyalari
+.vscode/
+desktop.ini
+Thumbs.db
+.DS_Store
