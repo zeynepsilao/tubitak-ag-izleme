@@ -902,7 +902,38 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    if (argc > 1 && strcmp(argv[1], "--json") == 0)
+    // Web panelinde liste sirasi degisse bile ayni Npcap kimligini kullan.
+    if (argc == 2 && strcmp(argv[1], "--list") == 0)
+    {
+        putchar('[');
+        for (device = alldevs; device; device = device->next)
+        {
+            if (i++) putchar(',');
+            printf("{\"id\":");
+            json_metin(device->name);
+            printf(",\"label\":");
+            json_metin(device->description ? device->description : device->name);
+            putchar('}');
+        }
+        puts("]");
+        pcap_freealldevs(alldevs);
+        return 0;
+    }
+    int canli = argc == 3 && strcmp(argv[1], "--live") == 0;
+    if (canli)
+    {
+        json_modu = 1;
+        for (device = alldevs; device; device = device->next)
+        {
+            ++i;
+            if (strcmp(device->name, argv[2]) == 0)
+            {
+                secim = i;
+                break;
+            }
+        }
+    }
+    else if (argc > 1 && strcmp(argv[1], "--json") == 0)
     {
         json_modu = 1;
         if (argc != 3)
@@ -957,7 +988,7 @@ int main(int argc, char *argv[])
 
     fprintf(stderr, "\nDinlenen cihaz: %s\n", device->description ? device->description : device->name);
 
-    handle = pcap_open_live(device->name, 65536, 1, 1000, errbuf);
+    handle = pcap_open_live(device->name, 65536, canli ? 0 : 1, canli ? 200 : 1000, errbuf);
     if (handle == NULL)
     {
         fprintf(stderr, "Cihaz acilamadi: %s\n", errbuf);
@@ -973,8 +1004,9 @@ int main(int argc, char *argv[])
         pcap_close(handle);
         return 1;
     }
-    fprintf(stderr, "Paket basliklari dinleniyor (50 paket veya Ctrl+C)\n\n");
-    int sonuc = pcap_loop(handle, 50, paket_ciktisi, NULL);
+    if (canli) puts("{\"ready\":true}");
+    else fprintf(stderr, "Paket basliklari dinleniyor (50 paket veya Ctrl+C)\n\n");
+    int sonuc = pcap_loop(handle, canli ? -1 : 50, paket_ciktisi, NULL);
     if (sonuc == -1) fprintf(stderr, "%s\n", pcap_geterr(handle));
 
     pcap_close(handle);
