@@ -8,6 +8,12 @@
 #include <time.h>
 #include <pcap.h>
 #include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
+static int kayit;
 
 // Paket sayaci
 static unsigned long long paket_no = 0;
@@ -885,6 +891,8 @@ static void paket_ciktisi(u_char *user, const struct pcap_pkthdr *h, const u_cha
     bilgi[strcspn(bilgi, "\r\n")] = '\0';
     json_metin(bilgi);
     puts("}");
+    // Local binary pipe: each JSON line is followed by exactly caplen bytes.
+    if (kayit && fwrite(p, 1, h->caplen, stdout) != h->caplen) exit(1);
 }
 
 int main(int argc, char *argv[])
@@ -919,7 +927,11 @@ int main(int argc, char *argv[])
         pcap_freealldevs(alldevs);
         return 0;
     }
-    int canli = argc == 3 && strcmp(argv[1], "--live") == 0;
+    kayit = argc == 3 && strcmp(argv[1], "--record") == 0;
+#ifdef _WIN32
+    if (kayit && _setmode(_fileno(stdout), _O_BINARY) == -1) return 1;
+#endif
+    int canli = kayit || (argc == 3 && strcmp(argv[1], "--live") == 0);
     if (canli)
     {
         json_modu = 1;

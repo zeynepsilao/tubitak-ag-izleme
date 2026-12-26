@@ -2,6 +2,9 @@
 import asyncio
 import json
 import os
+import secrets
+import struct
+import tempfile
 import subprocess
 import sys
 import webbrowser
@@ -10,7 +13,8 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import StreamingResponse
+from fastapi import HTTPException, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -52,21 +56,70 @@ async def kartlar():
         return json.loads(data.decode("utf-8", errors="replace"))
 
 
-async def akis(ws, kart):
-    async with motor("--live", kart) as p:
+# Tek oturum, iki geçici dosya. Ham veri WebSocket üzerinden gönderilmez.
+arsivler = {}
+SINIR = 1024 ** 3
+
+
+class Oturum:
+    def __init__(self):
+        self.kod = secrets.token_urlsafe(32)
+        self.toplam = 0
+        self.boy = {"pcap": 24, "jsonl": 0}
+        self.indiriliyor = set()
+        self.dosyalar = {}
+        try:
+            for tur in self.boy:
+                self.dosyalar[tur] = tempfile.TemporaryFile()
+            # Little-endian classic PCAP, microseconds, Ethernet only.
+            self.dosyalar["pcap"].write(struct.pack("<IHHIIII", 0xa1b2c3d4, 2, 4, 0, 0, 65536, 1))
+        except Exception:
+            self.sil()
+            raise
+
+    def ekle(self, satir, paket, ham):
+        if sum(self.boy.values()) + len(satir) + 16 + len(ham) > SINIR:
+            raise RuntimeError("1 GiB geçici kayıt sınırına ulaşıldı. Yakalama durdu, kaydı indirebilirsin.")
+        sn, us = satir.split(b'"epoch":', 1)[1].split(b',', 1)[0].split(b'.')
+        baslik = struct.pack("<IIII", int(sn), int(us), len(ham), paket["length"])
+        self.dosyalar["jsonl"].write(satir)
+        self.dosyalar["pcap"].write(baslik + ham)
+        self.boy["pcap"] += 16 + len(ham)
+        self.boy["jsonl"] += len(satir)
+        self.toplam += 1
+
+    def bitir(self):
+        for f in self.dosyalar.values():
+            f.flush()
+        if self.toplam:
+            arsivler[self.kod] = self
+
+    def sil(self):
+        arsivler.pop(self.kod, None)
+        for tur, f in self.dosyalar.items():
+            if tur not in self.indiriliyor:
+                with suppress(OSError):
+                    f.close()
+
+
+async def akis(ws, kart, kayit):
+    async with motor("--record", kart) as p:
         ilk = await asyncio.wait_for(p.stdout.readline(), 12)
         if not ilk or json.loads(ilk).get("ready") is not True:
             raise RuntimeError("Kart açılamadı. Npcap iznini kontrol et veya başka bir kart seç.")
         await ws.send_json({"durum": "Yakalanıyor", "aktif": True})
-        son = deque(maxlen=200)
-        toplam = 0
+        son = deque(maxlen=500)
 
         async def oku():
-            nonlocal toplam
             while satir := await p.stdout.readline():
-                son.append(json.loads(satir))
-                toplam += 1
-                if toplam % 128 == 0:
+                paket = json.loads(satir)
+                n = paket["captured"]
+                if not 0 <= n <= 65536:
+                    raise RuntimeError("Geçersiz paket boyutu.")
+                ham = await p.stdout.readexactly(n)
+                kayit.ekle(satir, paket, ham)
+                son.append(paket)
+                if kayit.toplam % 128 == 0:
                     await asyncio.sleep(0)
             raise RuntimeError("Yakalama işlemi kapandı. Kart bağlantısını kontrol et.")
 
@@ -76,7 +129,7 @@ async def akis(ws, kart):
                 if son:
                     grup = list(son)
                     son.clear()
-                    await ws.send_json({"paketler": grup, "toplam": toplam})
+                    await ws.send_json({"paketler": grup, "toplam": kayit.toplam})
 
         async def durdur():
             while True:
@@ -93,11 +146,41 @@ async def akis(ws, kart):
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
         if son:
-            await ws.send_json({"paketler": list(son), "toplam": toplam})
+            await ws.send_json({"paketler": list(son), "toplam": kayit.toplam})
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
+
+
+@app.get("/indir/{kod}/{tur}")
+async def indir(kod: str, tur: str):
+    kayit = arsivler.get(kod)
+    if not kayit or tur not in kayit.dosyalar:
+        raise HTTPException(404)
+    if tur in kayit.indiriliyor:
+        raise HTTPException(409)
+    kayit.indiriliyor.add(tur)
+    f = kayit.dosyalar[tur]
+
+    async def bloklar():
+        try:
+            f.seek(0)
+            kalan = kayit.boy[tur]
+            while kalan:
+                veri = await asyncio.to_thread(f.read, min(262144, kalan))
+                if not veri:
+                    raise OSError("Eksik dosya")
+                kalan -= len(veri)
+                yield veri
+        finally:
+            kayit.indiriliyor.discard(tur)
+            if kod not in arsivler:
+                f.close()
+
+    return StreamingResponse(bloklar(), media_type="application/octet-stream", headers={
+        "Content-Disposition": f'attachment; filename="ag-{kod[:8]}.{tur}"',
+        "Cache-Control": "no-store", "Content-Length": str(kayit.boy[tur])})
 
 
 @app.websocket("/nic")
@@ -106,11 +189,17 @@ async def baglan(ws: WebSocket):
         await ws.close(code=1008)
         return
     await ws.accept()
+    kayit = None
     try:
         liste = await kartlar()
         await ws.send_json({"kartlar": liste, "durum": "Kart seç" if liste else "Kart bulunamadı"})
         while True:
             mesaj = await ws.receive_json()
+            if mesaj.get("komut") == "sil" and kayit:
+                kayit.sil()
+                kayit = None
+                await ws.send_json({"silindi": True, "durum": "Geçici kayıt silindi"})
+                continue
             if mesaj.get("komut") != "basla":
                 continue
             kart = mesaj.get("kart")
@@ -118,13 +207,28 @@ async def baglan(ws: WebSocket):
                 await ws.send_json({"durum": "Geçersiz kart", "aktif": False})
             elif kilit.locked():
                 await ws.send_json({"durum": "Başka sekmede yakalama açık", "aktif": False})
+            elif kayit and kayit.toplam:
+                await ws.send_json({"durum": "Önce geçici kaydı sil.", "aktif": False})
             else:
+                kayit = Oturum()
+                durum = "Durduruldu"
                 try:
                     async with kilit:
-                        await akis(ws, kart)
-                    await ws.send_json({"durum": "Durduruldu", "aktif": False})
+                        await akis(ws, kart, kayit)
                 except RuntimeError as exc:
-                    await ws.send_json({"durum": str(exc), "aktif": False})
+                    durum = str(exc)
+                except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.TimeoutError):
+                    durum = "Yakalama kesildi. Disk alanını ve motoru kontrol et."
+                try:
+                    kayit.bitir()
+                except OSError:
+                    durum = "Geçici kayıt yazılamadı. Disk alanını kontrol et."
+                    kayit.sil()
+                await ws.send_json({"durum": durum, "aktif": False, "toplam": kayit.toplam,
+                                    "kod": kayit.kod if kayit.kod in arsivler else None})
+                if kayit.kod not in arsivler:
+                    kayit.sil()
+                    kayit = None
     except WebSocketDisconnect:
         pass
     except (OSError, ValueError, RuntimeError, asyncio.TimeoutError):
@@ -132,6 +236,9 @@ async def baglan(ws: WebSocket):
             await ws.send_json({"durum": "Motor yanıt vermedi. EXE, Npcap ve sürümü kontrol et.", "aktif": False})
             await ws.close()
 
+    finally:
+        if kayit:
+            kayit.sil()
 
 app.mount("/", StaticFiles(directory=DIST, html=True, check_dir=False))
 
