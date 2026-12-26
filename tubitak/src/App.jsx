@@ -48,7 +48,7 @@ export default function App() {
       </nav>
     </div></header>
     <main>
-      <div className="satir"><h1>Ağ analiz paneli</h1><span className="etiket">Demo • Örnek veri</span></div>
+      <div className="satir"><h1>Ağ analiz paneli</h1><span className="etiket">{aktifKutu === 0 ? "Yerel panel" : "Demo • Örnek veri"}</span></div>
       <div className="kutular">
         {bolumler.map(([ad, , yol], i) =>
           <button key={ad} aria-pressed={i === aktifKutu} aria-controls="panel"
