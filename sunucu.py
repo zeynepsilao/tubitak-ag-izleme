@@ -15,6 +15,7 @@ import webbrowser
 from collections import deque
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from http.client import HTTPConnection, HTTPException as HTTPExceptionClient
 
 import uvicorn
 from fastapi.responses import StreamingResponse
@@ -226,6 +227,35 @@ async def akis(ws, kart, kayit):
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
+
+
+@app.get("/api/analiz/saglik")
+def analiz_saglik():
+    """Sadece sabit yerel servis. Yönlendirme, proxy ve paket aktarımı yok."""
+    bag = HTTPConnection("127.0.0.1", 8000, timeout=3)
+    try:
+        bag.request("GET", "/saglik", headers={"Accept": "application/json"})
+        yanit = bag.getresponse()
+        if yanit.status != 200:
+            return {"durum": "uyumsuz"}
+        veri = json.loads(yanit.read(8193))
+        if (not isinstance(veri, dict) or veri.get("durum") != "calisiyor"
+                or veri.get("llm_arka_ucu") not in ("sahte", "yerel", "deepseek")
+                or not isinstance(veri.get("takma_ad"), bool)
+                or type(veri.get("yuklu_kayit")) is not int
+                or not isinstance(veri.get("model"), str)):
+            return {"durum": "uyumsuz"}
+        return {"durum": "bagli", "mod": veri["llm_arka_ucu"],
+                "model": veri["model"][:100], "maskeleme": veri["takma_ad"],
+                "kayit": veri["yuklu_kayit"]}
+    except (ValueError, HTTPExceptionClient, RecursionError):
+        return {"durum": "uyumsuz"}
+    except TimeoutError:
+        return {"durum": "zaman"}
+    except OSError:
+        return {"durum": "kapali"}
+    finally:
+        bag.close()
 
 
 @app.get("/indir/{kod}/{tur}")

@@ -55,3 +55,9 @@ python -m unittest -v test_donusturucu
 Dört testin de geçmesi beklenir. Yol verilmezse gerçek hat testi atlanır. Testte eğitilmiş model, API anahtarı veya ağ bağlantısı gerekmez. Sentetik 5 paket, 2 oturum ve 35 özellik kontrol edilir. Üretilen CSV'nin oturum ve özellik çıkarmaya uygunluğu, model doğruluğunu kanıtlamaz.
 
 Sonraki aşamada ag-tehdit-llm servisi kendi ortamında HAT_KLASORU ve MODEL_PAKETI ayarlarıyla çalıştırılacak. Sentetik testte LLM_BACKEND=sahte seçin. Servisin okuyabildiği IZINLI_KLASOR altındaki benzersiz CSV yolunu POST /kayitlar gövdesinde paketler_csv olarak verin. Yeni yakalama için başka kaydın tahmin dosyasını kullanmayın. Bu sürüm servise otomatik istek göndermez.
+
+## Analiz servisi bağlantı testi
+
+Panel çalışırken ikinci bir PowerShell terminalini proje kökünde açın. ag-tehdit-llm bilgisayarda yoksa bir kez `git clone https://github.com/canozduzen/ag-tehdit-llm.git ..\ag-tehdit-llm` ile yan klasöre alın. Ardından `.\AnalizTest.cmd` çalıştırın. İlk açılış eksikse pandas ve numpy kurar. Test sunucusu sadece 127.0.0.1:8000 adresinde, sahte modda çalışır. Ctrl+C ile kapatılır.
+
+Yapay Zeka ile Filtreleme bölümündeki Bağlantıyı kontrol et düğmesi, panelin /api/analiz/saglik adresinden diğer servisin /saglik yanıtını sorgular. Bağlı ifadesi yalnızca servis erişimini gösterir. CSV gönderimi, model puanlaması ve LLM çağrısı yapılmaz. Filtre tablosu hâlâ demodur.
