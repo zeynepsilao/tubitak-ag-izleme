@@ -10,7 +10,11 @@ Yerel geliştirme sürümü. Windows x64 üzerinde Python 3.11–3.13, Node.js 2
 6. JSONL kaydet ile logları, PCAP kaydet ile ham Ethernet paketlerini indirin. İkisini de indirebilirsiniz. Yeni oturum için geçici kaydı silin. İndirmeleri proje klasörünün dışında tutun. Ham içerik ve adresler hassas olabilir.
 7. Geçici dosyalar toplam 1 GiB ile sınırlıdır. Sınırda yakalama durur. Bağlantı kapanırsa (yenileme, çıkış veya ağ kesintisi dahil) geçici kayıt silinir. Servisi kapatmak için terminalde Ctrl+C kullanın.
 
-Ekranda son 500 satır saklanır. Görünüm 250 ms aralıklarla güncellenir. Dosyalara işlenen her tam paket yazılır. Sayaç motorun işlediği paketleri sayar. Ağ kartının kaçırdığı paketleri ölçmez. Kalıcı arşiv otomatik oluşturulmaz. Adresler yerel ekranda görünür. Diğer analiz, rapor ve grafik ekranları örnek veri kullanır.
+Ekranda son 500 satır saklanır. Görünüm 250 ms aralıklarla güncellenir. Dosyalara işlenen her tam paket yazılır. Sayaç motorun işlediği paketleri sayar. Ağ kartının kaçırdığı paketleri ölçmez. Kalıcı arşiv otomatik oluşturulmaz. Adresler yerel ekranda görünür. Yapay zekâ ve rapor ekranları örnek veri kullanır.
+
+## Grafiksel inceleme
+
+İşlenen tüm paketler oturum toplamına eklenir. Anlık grafik son 60 tamamlanmış saniyeyi, toplamlar son kısmi saniyeyi de içerir. Boyutlar çerçeve uzunluğudur. Yön, yakalama başlarken yerel ağ kartlarının MAC adresleriyle eşleştirilir. Eşleşmeyen veya iki ucu da yerel trafik ayrı gösterilir. IP sıralamasında her uç kendi baytını alır. Hedef port sıralaması TCP ve UDP paketlerini sayar. Geçici kayıt silindiğinde grafikler temizlenir.
 
 ## C komutları
 

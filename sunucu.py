@@ -1,5 +1,8 @@
 """Yerel panel. Python 3.11+, tek sunucu işlemi, aynı anda tek yakalama."""
 import asyncio
+import heapq
+import time
+import psutil
 import json
 import os
 import secrets
@@ -63,6 +66,7 @@ SINIR = 1024 ** 3
 
 class Oturum:
     def __init__(self):
+        self.trafik = None
         self.kod = secrets.token_urlsafe(32)
         self.toplam = 0
         self.boy = {"pcap": 24, "jsonl": 0}
@@ -102,12 +106,74 @@ class Oturum:
                     f.close()
 
 
+def yerel_macler():
+    try:
+        return {a.address.replace("-", ":").upper()
+                for adresler in psutil.net_if_addrs().values() for a in adresler
+                if a.family == psutil.AF_LINK and a.address
+                and a.address.replace("-", ":") != "00:00:00:00:00:00"}
+    except (OSError, psutil.Error):
+        return set()
+
+
+class Trafik:
+    """Oturum toplamları ve son 60 tamamlanmış işlem saniyesi."""
+    def __init__(self, macler):
+        self.macler = macler
+        self.bas = time.monotonic()
+        self.saniye = 0
+        self.gecmis = deque(maxlen=60)
+        self.an = [0, 0]
+        self.protokol = {}
+        self.ipler = {}
+        self.portlar = {}
+        self.yon = [0, 0, 0]
+        self.toplam = [0, 0]
+
+    def ilerle(self):
+        simdi = int(time.monotonic() - self.bas)
+        if simdi == self.saniye:
+            return False
+        self.gecmis.append(self.an)
+        self.gecmis.extend([[0, 0]] * min(60, simdi - self.saniye - 1))
+        self.an = [0, 0]
+        self.saniye = simdi
+        return True
+
+    def ekle(self, p):
+        self.ilerle()
+        boy = p["length"]
+        prot = p["protocol"]
+        for c in (self.toplam, self.an, self.protokol.setdefault(prot, [0, 0])):
+            c[0] += 1
+            c[1] += boy
+        for ip in {p.get("src"), p.get("dst")} - {None}:
+            self.ipler[ip] = self.ipler.get(ip, 0) + boy
+        if "dport" in p:
+            port = f'{prot} / {p["dport"]}'
+            self.portlar[port] = self.portlar.get(port, 0) + 1
+        gelen = p.get("dst_mac") in self.macler
+        giden = p.get("src_mac") in self.macler
+        self.yon[2 if gelen == giden else int(giden)] += boy
+
+    def ozet(self, aktif):
+        self.ilerle()
+        def ilk(bilgi):
+            return heapq.nlargest(5, bilgi.items(), key=lambda x: x[1])
+        return {"aktif": aktif, "toplam": self.toplam, "yon": self.yon,
+                "seri": list(self.gecmis), "sure": self.saniye,
+                "protokol": self.protokol, "ipler": ilk(self.ipler),
+                "portlar": ilk(self.portlar)}
+
+
 async def akis(ws, kart, kayit):
+    macler = await asyncio.to_thread(yerel_macler)
     async with motor("--record", kart) as p:
         ilk = await asyncio.wait_for(p.stdout.readline(), 12)
         if not ilk or json.loads(ilk).get("ready") is not True:
             raise RuntimeError("Kart açılamadı. Npcap iznini kontrol et veya başka bir kart seç.")
-        await ws.send_json({"durum": "Yakalanıyor", "aktif": True})
+        kayit.trafik = trafik = Trafik(macler)
+        await ws.send_json({"durum": "Yakalanıyor", "aktif": True, "grafik": trafik.ozet(True)})
         son = deque(maxlen=500)
 
         async def oku():
@@ -118,18 +184,26 @@ async def akis(ws, kart, kayit):
                     raise RuntimeError("Geçersiz paket boyutu.")
                 ham = await p.stdout.readexactly(n)
                 kayit.ekle(satir, paket, ham)
+                trafik.ekle(paket)
                 son.append(paket)
                 if kayit.toplam % 128 == 0:
                     await asyncio.sleep(0)
             raise RuntimeError("Yakalama işlemi kapandı. Kart bağlantısını kontrol et.")
 
         async def gonder():
+            son_saniye = 0
             while True:
                 await asyncio.sleep(0.25)
+                trafik.ilerle()
+                mesaj = {}
                 if son:
-                    grup = list(son)
+                    mesaj.update(paketler=list(son), toplam=kayit.toplam)
                     son.clear()
-                    await ws.send_json({"paketler": grup, "toplam": kayit.toplam})
+                if trafik.saniye != son_saniye:
+                    mesaj["grafik"] = trafik.ozet(True)
+                    son_saniye = trafik.saniye
+                if mesaj:
+                    await ws.send_json(mesaj)
 
         async def durdur():
             while True:
@@ -225,6 +299,7 @@ async def baglan(ws: WebSocket):
                     durum = "Geçici kayıt yazılamadı. Disk alanını kontrol et."
                     kayit.sil()
                 await ws.send_json({"durum": durum, "aktif": False, "toplam": kayit.toplam,
+                                    "grafik": kayit.trafik.ozet(False) if kayit.trafik else None,
                                     "kod": kayit.kod if kayit.kod in arsivler else None})
                 if kayit.kod not in arsivler:
                     kayit.sil()
