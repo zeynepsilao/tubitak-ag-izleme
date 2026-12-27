@@ -232,7 +232,7 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
 @app.get("/api/analiz/saglik")
 def analiz_saglik():
     """Sadece sabit yerel servis. Yönlendirme, proxy ve paket aktarımı yok."""
-    bag = HTTPConnection("127.0.0.1", 8000, timeout=3)
+    bag = HTTPConnection("127.0.0.1", 8200, timeout=3)
     try:
         bag.request("GET", "/saglik", headers={"Accept": "application/json"})
         yanit = bag.getresponse()

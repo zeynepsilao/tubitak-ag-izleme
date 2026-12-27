@@ -28,5 +28,5 @@ if not exist "%IZINLI_KLASOR%" (
 if errorlevel 1 (
     "%PY%" -m pip install --only-binary=:all: "pandas>=2.1,<3" "numpy>=1.26,<3" "fastapi>=0.110" "uvicorn>=0.29" "pydantic>=2.6,<3" || exit /b 1
 )
-"%PY%" -m uvicorn tehdit_llm.servis:app --app-dir "%SERVIS%" --host 127.0.0.1 --port 8000
+"%PY%" -m uvicorn tehdit_llm.servis:app --app-dir "%SERVIS%" --host 127.0.0.1 --port 8200
 exit /b %errorlevel%
