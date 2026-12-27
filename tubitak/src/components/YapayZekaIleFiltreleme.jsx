@@ -1,5 +1,5 @@
 import {useState, useEffect} from 'react';
-import Tablo from './Tablo';
+
 
 const mesaj = {
   kapali: 'Analiz servisine ulaşılamadı. AnalizTest.cmd ile test servisini açıp tekrar dene.',
@@ -32,30 +32,36 @@ function ServisDurumu() {
     <p role="status" style={{color:bagli?'#54e4de':'#ffcd82'}}>
       <b>{!sonuc ? 'Bağlantı kontrol ediliyor…' : bagli ? 'Bağlı · '+modlar[sonuc.mod] : mesaj[sonuc.durum] || mesaj.hata}</b>
     </p>
-    {bagli && <p>Yapılandırma: {sonuc.model} · Takma ad: {sonuc.maskeleme?'Açık':'Kapalı'} · Yüklü kayıt: {sonuc.kayit}</p>}
-    <small>Bu kontrol paket göndermez. Anomali modeli ve analiz sonuçları henüz doğrulanmadı.</small>
+    {bagli && <p>LLM yapılandırması · {sonuc.model}</p>}
+    <small>Bağlantı kontrolü paket göndermez. Analiz yerel çalışır ve LLM çağrısı yapmaz.</small>
   </div>;
 }
 
-const kurallar = {
-  'Büyük paketler (≥ 1.200 bayt)': p => p.boyut >= 1200,
-  'DNS sorgu trafiği': p => p.protokol === 'DNS',
-  'ICMP trafiği': p => p.protokol === 'ICMP'
-};
+const kaynaklar = {rules:"ARP kuralı", anomaly:"Isolation Forest", model:"Random Forest"};
 
-export default function YapayZekaIleFiltreleme({liste}) {
-  const [kural, sec] = useState(Object.keys(kurallar)[0]);
-  const sonuc = liste.filter(kurallar[kural]);
+export default function YapayZekaIleFiltreleme({analiz:a}) {
   return <>
     <ServisDurumu/>
-    <h2>Filtreleme önizlemesi</h2>
-    <p>Aşağıdaki tablo örnek veriler ve hazır kurallar kullanır.</p>
-    <div className="arac">
-      <select aria-label="Filtre kuralı" value={kural} onChange={e => sec(e.target.value)}>
-        {Object.keys(kurallar).map(ad => <option key={ad}>{ad}</option>)}
-      </select>
-      <small>{liste.length} paketten {sonuc.length} tanesi eşleşti</small>
-    </div>
-    <Tablo liste={sonuc}/>
-  </>
+    <h2>Yerel analiz sonuçları</h2>
+    {!a ? <p>Ağ Paketleri Analizi’nde yakalamayı durdur ve Analize Gönder’e bas.</p>
+      : a.bekliyor ? <p>Oturumlar ve özellikler hesaplanıyor…</p>
+      : a.hata ? <p role="alert">{a.hata}</p> : <>
+        <p><b>{a.model ? "Eğitilmiş model ve kurallar" : "Ön analiz · model yüklenmedi"}</b></p>
+        {!a.model && <p>Yalnızca ARP kuralları alarm üretir. Sıfır alarm trafiğin güvenli olduğunu göstermez.</p>}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:12}}>
+          {[["Paket",a.paket],["Oturum",a.oturum],["Özellik",a.ozellik],["Alarmlı oturum",a.alarm],["Olay",a.olay]].map(([ad,n])=>
+            <div key={ad} style={{padding:16,background:"var(--kart)",borderRadius:14}}>
+              <small>{ad}</small><div style={{fontSize:24,fontWeight:700}}>{n.toLocaleString("tr-TR")}</div>
+            </div>)}
+        </div>
+        {a.olay > 0 && <>
+          <h3>Olaylar {a.olay > 20 && "· ilk 20"}</h3>
+          <div className="tablo"><table>
+            <thead><tr><th>Olay</th><th>Başlangıç (sn)</th><th>Oturum</th><th>Alarm kaynağı</th></tr></thead>
+            <tbody>{a.ornek.map(o=><tr key={o.id}><td>{o.id}</td><td>{o.sn}</td><td>{o.adet}</td>
+              <td>{o.kaynak.map(k=>kaynaklar[k] || k).join(", ")}</td></tr>)}</tbody>
+          </table></div>
+        </>}
+      </>}
+  </>;
 }

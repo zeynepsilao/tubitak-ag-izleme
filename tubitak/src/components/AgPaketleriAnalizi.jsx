@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import Tablo from "./Tablo";
 import { protokoller, paketler } from "../veri";
 
-function CanliKayit({ gorunur, grafikYaz }) {
+function CanliKayit({ gorunur, grafikYaz, analiz, analizYaz }) {
   const [kod, kaydet] = useState(null);
   const bag = useRef(null);
   const [kartlar, listele] = useState([]);
@@ -22,6 +22,11 @@ function CanliKayit({ gorunur, grafikYaz }) {
     let hata = false;
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
+      if (m.analiz) {
+        analizYaz(m.analiz);
+        beklet(false);
+      }
+      if (m.silindi || m.aktif) analizYaz(null);
       if (m.grafik) grafikYaz(m.grafik);
       if (m.silindi) grafikYaz(null);
       if (m.kod) kaydet(m.kod);
@@ -56,6 +61,7 @@ function CanliKayit({ gorunur, grafikYaz }) {
       }
     };
     ws.onclose = () => {
+      analizYaz(null);
       grafikYaz(null);
       calis(false);
       beklet(false);
@@ -69,7 +75,7 @@ function CanliKayit({ gorunur, grafikYaz }) {
       ws.onmessage = ws.onclose = null;
       ws.close();
     };
-  }, [grafikYaz]);
+  }, [grafikYaz, analizYaz]);
 
   useEffect(() => {
     if (!aktif && !kod) return;
@@ -80,6 +86,13 @@ function CanliKayit({ gorunur, grafikYaz }) {
     window.addEventListener("beforeunload", uyar);
     return () => window.removeEventListener("beforeunload", uyar);
   }, [aktif, kod]);
+
+  function analizEt() {
+    if (!kod || bekle || bag.current?.readyState !== WebSocket.OPEN) return;
+    beklet(true);
+    analizYaz({bekliyor:true});
+    bag.current.send(JSON.stringify({komut:"analiz"}));
+  }
 
   function sil() {
     if (bag.current?.readyState !== WebSocket.OPEN ||
@@ -137,11 +150,18 @@ function CanliKayit({ gorunur, grafikYaz }) {
         </button>
       </div>
       {kod && <div className="arac">
-        {["jsonl", "pcap", "csv"].map(tur =>
+        <button disabled={bekle} onClick={analizEt}>
+          {analiz?.bekliyor ? "Analiz ediliyor…" : "Analize Gönder"}
+        </button>
+        {!bekle && ["jsonl", "pcap", "csv"].map(tur =>
           <a key={tur} style={{color:"inherit", fontWeight:700}} download
              href={`/indir/${kod}/${tur}`}>{tur === "csv" ? "Analiz CSV’si kaydet" : tur.toUpperCase() + " kaydet"}</a>)}
         <button disabled={bekle} className="ikincil" onClick={sil}>Geçici kaydı sil</button>
       </div>}
+      {kod && <p role="status">{analiz?.hata || (analiz?.bekliyor ? "Tüm kayıt yerel serviste işleniyor…" :
+        analiz ? (analiz.model ? "Model ve kurallar" : "Ön analiz · yalnızca ARP kuralları") +
+          " · " + analiz.oturum + " oturum · " + analiz.alarm + " alarmlı oturum · Ayrıntılar için Yapay Zeka ile Filtreleme’ye geç."
+          : "Analize Gönder, tüm kaydı bu bilgisayarda işler. Harici modele veri gönderilmez.")}</p>}
       <div className="satir">
         <b>
           {durum} · {toplam.toLocaleString("tr-TR")} paket
@@ -230,6 +250,8 @@ function CanliKayit({ gorunur, grafikYaz }) {
 
 export default function AgPaketleriAnalizi({
   gorunur,
+  analiz,
+  analizYaz,
   grafikYaz,
   liste,
   protokol,
@@ -246,7 +268,7 @@ export default function AgPaketleriAnalizi({
           {canli ? "Örnek verilere dön" : "Canlı paketlere dön"}
         </button>
       </div>}
-      <CanliKayit grafikYaz={grafikYaz} gorunur={gorunur && canli} />
+      <CanliKayit analiz={analiz} analizYaz={analizYaz} grafikYaz={grafikYaz} gorunur={gorunur && canli} />
       {gorunur && !canli && (
         <>
           <div className="arac">
