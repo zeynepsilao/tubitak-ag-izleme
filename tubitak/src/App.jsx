@@ -22,6 +22,7 @@ function Simge({ yol }) {
 }
 
 export default function App() {
+  const [analiz, analizYaz] = useState(null);
   const [grafik, grafikYaz] = useState(null);
   const [email, setEmail] = useState('');
   const [aktifKutu, setAktifKutu] = useState(0);
@@ -45,19 +46,19 @@ export default function App() {
       <nav>
         <button onClick={anaSayfa}>Ana Sayfa</button>
         <button onClick={() => setAktifKutu(null)}>Profil</button>
-        <button onClick={() => { anaSayfa(); grafikYaz(null); setEmail(''); }}>Çıkış Yap</button>
+        <button onClick={() => { anaSayfa(); analizYaz(null); grafikYaz(null); setEmail(''); }}>Çıkış Yap</button>
       </nav>
     </div></header>
     <main>
-      <div className="satir"><h1>Ağ analiz paneli</h1><span className="etiket">{(aktifKutu === 0 || aktifKutu === 3) ? "Yerel panel" : "Demo • Örnek veri"}</span></div>
+      <div className="satir"><h1>Ağ analiz paneli</h1><span className="etiket">{(aktifKutu === 0 || aktifKutu === 1 || aktifKutu === 3) ? "Yerel panel" : "Demo • Örnek veri"}</span></div>
       <div className="kutular">
         {bolumler.map(([ad, , yol], i) =>
           <button key={ad} aria-pressed={i === aktifKutu} aria-controls="panel"
             onClick={() => setAktifKutu(i)}><Simge yol={yol}/>{ad}</button>)}
       </div>
       <section id="panel" aria-live="polite">
-        <AgPaketleriAnalizi grafikYaz={grafikYaz} gorunur={aktifKutu === 0} {...{liste, protokol, sec, arama, ara}}/>
-        {aktifKutu === 0 ? null : Icerik ? <Icerik grafik={grafik} {...{liste, protokol, sec, arama, ara}}/> :
+        <AgPaketleriAnalizi analiz={analiz} analizYaz={analizYaz} grafikYaz={grafikYaz} gorunur={aktifKutu === 0} {...{liste, protokol, sec, arama, ara}}/>
+        {aktifKutu === 0 ? null : Icerik ? <Icerik analiz={analiz} grafik={grafik} {...{liste, protokol, sec, arama, ara}}/> :
           <><h2>Profil</h2><p>{email}</p><p>Demo oturumu • Hesap bilgileri kaydedilmez.</p>
           <button onClick={anaSayfa}>Panele dön</button></>}
       </section>
