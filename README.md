@@ -10,7 +10,7 @@ Yerel geliştirme sürümü. Windows x64 üzerinde Python 3.11–3.13, Node.js 2
 6. JSONL kaydet ile logları, PCAP kaydet ile ham Ethernet paketlerini indirin. İkisini de indirebilirsiniz. Yeni oturum için geçici kaydı silin. İndirmeleri proje klasörünün dışında tutun. Ham içerik ve adresler hassas olabilir.
 7. Geçici dosyalar toplam 1 GiB ile sınırlıdır. Sınırda yakalama durur. Bağlantı kapanırsa (yenileme, çıkış veya ağ kesintisi dahil) geçici kayıt silinir. Servisi kapatmak için terminalde Ctrl+C kullanın.
 
-Ekranda son 500 satır saklanır. Görünüm 250 ms aralıklarla güncellenir. Dosyalara işlenen her tam paket yazılır. Sayaç motorun işlediği paketleri sayar. Ağ kartının kaçırdığı paketleri ölçmez. Kalıcı arşiv otomatik oluşturulmaz. Adresler yerel ekranda görünür. Yapay zekâ ve rapor ekranları örnek veri kullanır.
+Ekranda son 500 satır saklanır. Görünüm 250 ms aralıklarla güncellenir. Dosyalara işlenen her tam paket yazılır. Sayaç motorun işlediği paketleri sayar. Ağ kartının kaçırdığı paketleri ölçmez. Kalıcı arşiv otomatik oluşturulmaz. Adresler yerel ekranda görünür. Rapor ekranı örnek veri kullanır.
 
 ## Grafiksel inceleme
 
@@ -54,10 +54,29 @@ python -m unittest -v test_donusturucu
 
 Dört testin de geçmesi beklenir. Yol verilmezse gerçek hat testi atlanır. Testte eğitilmiş model, API anahtarı veya ağ bağlantısı gerekmez. Sentetik 5 paket, 2 oturum ve 35 özellik kontrol edilir. Üretilen CSV'nin oturum ve özellik çıkarmaya uygunluğu, model doğruluğunu kanıtlamaz.
 
-Sonraki aşamada ag-tehdit-llm servisi kendi ortamında HAT_KLASORU ve MODEL_PAKETI ayarlarıyla çalıştırılacak. Sentetik testte LLM_BACKEND=sahte seçin. Servisin okuyabildiği IZINLI_KLASOR altındaki benzersiz CSV yolunu POST /kayitlar gövdesinde paketler_csv olarak verin. Yeni yakalama için başka kaydın tahmin dosyasını kullanmayın. Bu sürüm servise otomatik istek göndermez.
+## Yerel oturum analizi
 
-## Analiz servisi bağlantı testi
+Python 3.13 ve Git gerekir. Üç depo yan yana durur. Eksik olanları proje kökünden bir kez indirin.
 
-Panel çalışırken ikinci bir PowerShell terminalini proje kökünde açın. ag-tehdit-llm bilgisayarda yoksa bir kez `git clone https://github.com/canozduzen/ag-tehdit-llm.git ..\ag-tehdit-llm` ile yan klasöre alın. Ardından `.\AnalizTest.cmd` çalıştırın. Başlatıcı Python 3.13 kullanır. Gerekirse `venv\analiz313` ortamını oluşturur ve bağlantı testi için eksik paketleri kurar. Ortamı elle etkinleştirmek gerekmez. Panelin .venv ortamı ayrı kalır. Test sunucusu sadece 127.0.0.1:8200 adresinde, sahte modda çalışır. Ctrl+C ile kapatılır.
+```powershell
+git clone https://github.com/canozduzen/ag-tehdit-llm.git ..\ag-tehdit-llm
+git clone https://github.com/mamakatas/bankloganomaly.git ..\bankloganomaly
+```
 
-Yapay Zeka ile Filtreleme bölümündeki Bağlantıyı kontrol et düğmesi, panelin /api/analiz/saglik adresinden diğer servisin /saglik yanıtını sorgular. Bağlı ifadesi yalnızca servis erişimini gösterir. CSV gönderimi, model puanlaması ve LLM çağrısı yapılmaz. Filtre tablosu hâlâ demodur.
+1. Paneli Kur.cmd ile güncelleyin. İkinci terminalde AnalizTest.cmd çalıştırın. Analiz ortamı venv\analiz313, servis adresi 127.0.0.1:8200. İki servisi de açık bırakın.
+2. Ağ Paketleri Analizi ekranında yakalamayı durdurup **Analize Gönder** seçin. Dönüşüm ve analiz tüm yakalamayı kapsar. Önceden indirme gerekmez. Büyük kayıtlar daha fazla bellek gerektirir. İlk denemede kısa bir kayıt kullanın.
+3. Yapay Zeka ile Filtreleme ekranında toplamları ve varsa ilk 20 olayı görebilirsiniz. Kaydı silmek sonuçları da kaldırır. Bu sürüm DeepSeek çağırmaz ve PDF üretmez.
+4. Model yoksa oturumlar ve 35 özellik hesaplanır. Yalnızca ARP kuralları alarm üretir. Sıfır alarm, trafiğin güvenli olduğu anlamına gelmez.
+
+Panel sunucusu, WebSocket oturumuna ait JSONL ve PCAP verilerini geçici bir CSV'ye dönüştürür. Analiz köprüsü yalnızca yerel /saglik ve /yerel/oturum uçlarını sunar. Paketler tarayıcıdan yüklenmez. İstek bitiminde geçici CSV silinir. Ani kapanmada venv\analiz313\analiz-test altında dosya kalabilir. Bu klasör gerçek adresler içerebilir.
+
+## İsteğe bağlı eğitim
+
+İkinci terminalde servisi Ctrl+C ile durdurun. Aynı klasörde sırayla çalıştırın.
+
+```powershell
+.\AnalizTest.cmd egit
+.\AnalizTest.cmd
+```
+
+Eğitim, bankloganomaly deposundaki sentetik eğitim ve değerlendirme verilerini kullanır. Kendi ağ kayıtlarınızı kullanmaz. Başarıyla bittiğinde venv\analiz313\model altında random_forest.joblib, metrics.json ve diğer çıktılar bulunur. Var olan modelin üzerine yazılmaz. Yalnızca güvenilir, kendi ortamınızda ürettiğiniz model paketini kullanın. Eğitimden sonra aynı düğme model, anomali katmanı ve kurallarla puanlama yapar. Model kalitesi hedef ağda ayrıca ölçülmelidir.

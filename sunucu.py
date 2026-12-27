@@ -1,6 +1,6 @@
 """Yerel panel. Python 3.11+, tek sunucu işlemi, aynı anda tek yakalama."""
 import asyncio
-from donusturucu import csv_bloklari
+from donusturucu import csv_bloklari, csv_yaz
 import heapq
 import time
 import psutil
@@ -300,6 +300,44 @@ async def indir(kod: str, tur: str):
                              headers=headers)
 
 
+def analiz_gonder(kayit):
+    saglik = analiz_saglik()
+    if saglik.get("mod") != "sahte":
+        return {"hata": "Yerel test servisini AnalizTest.cmd ile başlatıp tekrar dene."}
+    klasor = ROOT / "venv" / "analiz313" / "analiz-test"
+    kod = secrets.token_hex(16)
+    hedef = klasor / (kod + ".csv")
+    bag = HTTPConnection("127.0.0.1", 8200, timeout=180)
+    try:
+        log, ham = kayit.dosyalar["jsonl"], kayit.dosyalar["pcap"]
+        log.seek(0)
+        ham.seek(0)
+        csv_yaz(log, ham, hedef, kayit.toplam)
+        bag.request("POST", "/yerel/oturum", json.dumps({"islem": kod}),
+                    {"Content-Type": "application/json"})
+        cevap = bag.getresponse()
+        if cevap.status == 404:
+            return {"hata": "Kayıt bulunamadı. Güncel AnalizTest.cmd ile servisi yeniden başlat."}
+        if cevap.status == 409:
+            return {"hata": "Servis meşgul. Biraz sonra tekrar dene."}
+        if cevap.status != 200:
+            return {"hata": "Analiz tamamlanamadı. İkinci terminali ve model sürümünü kontrol et."}
+        sonuc = json.loads(cevap.read(32768))
+        if (not isinstance(sonuc, dict) or sonuc.get("paket") != kayit.toplam
+                or not isinstance(sonuc.get("model"), bool)
+                or not isinstance(sonuc.get("ornek"), list)
+                or not all(type(sonuc.get(k)) is int for k in ("oturum","ozellik","alarm","olay"))):
+            return {"hata": "Servis sonucu kayıtla uyuşmadı."}
+        return sonuc
+    except TimeoutError:
+        return {"hata": "Analiz süresi doldu. Daha kısa bir kayıtla tekrar dene."}
+    except (OSError, ValueError, HTTPExceptionClient, KeyError):
+        return {"hata": "CSV hazırlanamadı veya servis yanıt vermedi. Kayıt hâlâ indirilebilir."}
+    finally:
+        bag.close()
+        hedef.unlink(missing_ok=True)
+
+
 @app.websocket("/nic")
 async def baglan(ws: WebSocket):
     if ws.headers.get("origin") != URL:
@@ -312,6 +350,21 @@ async def baglan(ws: WebSocket):
         await ws.send_json({"kartlar": liste, "durum": "Kart seç" if liste else "Kart bulunamadı"})
         while True:
             mesaj = await ws.receive_json()
+            if mesaj.get("komut") == "analiz":
+                if not kayit or kayit.kod not in arsivler:
+                    sonuc = {"hata": "Önce yakalamayı durdur."}
+                elif kayit.indiriliyor:
+                    sonuc = {"hata": "İndirme tamamlanınca tekrar dene."}
+                else:
+                    kayit.indiriliyor.update(("pcap", "jsonl"))
+                    try:
+                        sonuc = await asyncio.to_thread(analiz_gonder, kayit)
+                    except OSError:
+                        sonuc = {"hata": "Geçici CSV işlemi başarısız. Analiz klasörünü kontrol et."}
+                    finally:
+                        kayit.indiriliyor.clear()
+                await ws.send_json({"analiz": sonuc})
+                continue
             if mesaj.get("komut") == "sil" and kayit:
                 kayit.sil()
                 kayit = None
