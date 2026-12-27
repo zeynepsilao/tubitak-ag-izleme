@@ -58,6 +58,6 @@ Sonraki aşamada ag-tehdit-llm servisi kendi ortamında HAT_KLASORU ve MODEL_PAK
 
 ## Analiz servisi bağlantı testi
 
-Panel çalışırken ikinci bir PowerShell terminalini proje kökünde açın. ag-tehdit-llm bilgisayarda yoksa bir kez `git clone https://github.com/canozduzen/ag-tehdit-llm.git ..\ag-tehdit-llm` ile yan klasöre alın. Ardından `.\AnalizTest.cmd` çalıştırın. İlk açılış eksikse pandas ve numpy kurar. Test sunucusu sadece 127.0.0.1:8000 adresinde, sahte modda çalışır. Ctrl+C ile kapatılır.
+Panel çalışırken ikinci bir PowerShell terminalini proje kökünde açın. ag-tehdit-llm bilgisayarda yoksa bir kez `git clone https://github.com/canozduzen/ag-tehdit-llm.git ..\ag-tehdit-llm` ile yan klasöre alın. Ardından `.\AnalizTest.cmd` çalıştırın. Başlatıcı Python 3.13 kullanır. Gerekirse `venv\analiz313` ortamını oluşturur ve bağlantı testi için eksik paketleri kurar. Ortamı elle etkinleştirmek gerekmez. Panelin .venv ortamı ayrı kalır. Test sunucusu sadece 127.0.0.1:8000 adresinde, sahte modda çalışır. Ctrl+C ile kapatılır.
 
 Yapay Zeka ile Filtreleme bölümündeki Bağlantıyı kontrol et düğmesi, panelin /api/analiz/saglik adresinden diğer servisin /saglik yanıtını sorgular. Bağlı ifadesi yalnızca servis erişimini gösterir. CSV gönderimi, model puanlaması ve LLM çağrısı yapılmaz. Filtre tablosu hâlâ demodur.
