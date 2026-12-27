@@ -3,7 +3,7 @@ import Tablo from './Tablo';
 
 const mesaj = {
   kapali: 'Analiz servisine ulaşılamadı. AnalizTest.cmd ile test servisini açıp tekrar dene.',
-  uyumsuz: '8000 portundaki servis beklenen yanıtı vermedi.',
+  uyumsuz: 'Analiz servisi beklenen yanıtı vermedi.',
   zaman: 'Analiz servisi zamanında yanıt vermedi.',
   hata: 'Yerel panele ulaşılamadı. Kur.cmd ile güncel sürümü başlat.',
 };
