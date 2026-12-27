@@ -117,7 +117,8 @@ function CanliKayit({ gorunur, grafikYaz, analiz, analizYaz }) {
     </div>;
   }
   const gorunen = (donuk || satirlar).filter((p) =>
-    p.info.toLowerCase().includes(arama.trim().toLowerCase()),
+    [p.protocol, p.katman, p.katman_notu, p.info.replace("(QUIC?)", "")].join(" ")
+      .toLowerCase().includes(arama.trim().toLowerCase()),
   );
   return (
     <>
@@ -169,13 +170,14 @@ function CanliKayit({ gorunur, grafikYaz, analiz, analizYaz }) {
         <input
           type="search"
           aria-label="Paket ara"
-          placeholder="IP, MAC, port veya bayrak"
+          placeholder="IP, port, QUIC veya TLS"
           value={arama}
           onChange={(e) => ara(e.target.value)}
         />
       </div>
       <p>
         <small>
+          <b>QUIC? ve TLS?</b> başlık tahminleridir. Analiz CSV’si taşıma protokolünü korur.{" "}
           {donuk ? "Görünüm sabit, yakalama sürüyor. " : ""}Tablo ve arama son 500 paketi gösterir. Bölüm değiştirince yakalama sürer.
           {" "}Loglar ve hassas içerik barındırabilen ham paketler geçici olarak diske yazılır (toplam 1 GiB).
           {" "}Durdurduktan sonra dosyaları sırayla indir. Analiz CSV’si adresler, DNS adları ve açık HTTP yolları içerebilir. Bağlantı kapanınca geçici kayıt silinir.
@@ -188,7 +190,8 @@ function CanliKayit({ gorunur, grafikYaz, analiz, analizYaz }) {
             <button onClick={() => goster(null)}>Kapat</button>
           </div>
           <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-            {detay.info.split(" | ").join("\n")}
+            {detay.katman && <b style={{color:"#54e4de"}}>{detay.katman} / {detay.protocol} · {detay.katman_notu}{"\n"}</b>}
+            {detay.info.replace("(QUIC?)", "").split(" | ").join("\n")}
           </pre>
         </div>
       )}
@@ -222,7 +225,7 @@ function CanliKayit({ gorunur, grafikYaz, analiz, analizYaz }) {
                 <td>{p.time?.toFixed(6)}</td>
                 <td>{p.src || p.src_mac}</td>
                 <td>{p.dst || p.dst_mac}</td>
-                <td>{p.protocol}</td>
+                <td>{p.katman ? <><b style={{color:"#54e4de"}}>{p.katman}</b> / {p.protocol}</> : p.protocol}</td>
                 <td>{p.length}</td>
                 <td style={{ textAlign: "left" }}>
                   {p.sport != null ? p.sport + " → " + p.dport + " " : ""}
@@ -230,7 +233,7 @@ function CanliKayit({ gorunur, grafikYaz, analiz, analizYaz }) {
                     ? p.dns_response
                       ? "DNS? yanıt"
                       : "DNS? sorgu"
-                    : p.info.split(" | ").at(-1)}
+                    : p.info.replace("(QUIC?)", "").split(" | ").at(-1)}
                 </td>
               </tr>
             ))}

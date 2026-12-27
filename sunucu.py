@@ -1,5 +1,6 @@
 """Yerel panel. Python 3.11+, tek sunucu işlemi, aynı anda tek yakalama."""
 import asyncio
+from katman import Katman
 from donusturucu import csv_bloklari, csv_yaz
 import heapq
 import time
@@ -146,7 +147,7 @@ class Trafik:
         self.ilerle()
         boy = p["length"]
         prot = p["protocol"]
-        for c in (self.toplam, self.an, self.protokol.setdefault(prot, [0, 0])):
+        for c in (self.toplam, self.an, self.protokol.setdefault(p.get("katman", prot), [0, 0])):
             c[0] += 1
             c[1] += boy
         for ip in {p.get("src"), p.get("dst")} - {None}:
@@ -177,6 +178,7 @@ async def akis(ws, kart, kayit):
         kayit.trafik = trafik = Trafik(macler)
         await ws.send_json({"durum": "Yakalanıyor", "aktif": True, "grafik": trafik.ozet(True)})
         son = deque(maxlen=500)
+        katman = Katman()
 
         async def oku():
             while satir := await p.stdout.readline():
@@ -186,6 +188,7 @@ async def akis(ws, kart, kayit):
                     raise RuntimeError("Geçersiz paket boyutu.")
                 ham = await p.stdout.readexactly(n)
                 kayit.ekle(satir, paket, ham)
+                katman.incele(paket, ham)
                 trafik.ekle(paket)
                 son.append(paket)
                 if kayit.toplam % 128 == 0:
