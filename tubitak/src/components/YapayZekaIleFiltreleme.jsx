@@ -1,3 +1,4 @@
+import Olaylar from './Olaylar';
 import {useState, useEffect} from 'react';
 
 
@@ -30,14 +31,12 @@ function ServisDurumu() {
       <button disabled={!sonuc} onClick={()=>{ yaz(null); yenile(s=>s+1); }}>Bağlantıyı kontrol et</button>
     </div>
     <p role="status" style={{color:bagli?'#54e4de':'#ffcd82'}}>
-      <b>{!sonuc ? 'Bağlantı kontrol ediliyor…' : bagli ? 'Bağlı · '+modlar[sonuc.mod] : mesaj[sonuc.durum] || mesaj.hata}</b>
+      <b>{!sonuc ? 'Bağlantı kontrol ediliyor…' : bagli ? 'Bağlı · LLM · '+modlar[sonuc.mod] : mesaj[sonuc.durum] || mesaj.hata}</b>
     </p>
     {bagli && <p>LLM yapılandırması · {sonuc.model}</p>}
     <small>Bağlantı kontrolü paket göndermez. Analiz yerel çalışır ve LLM çağrısı yapmaz.</small>
   </div>;
 }
-
-const kaynaklar = {rules:"ARP kuralı", anomaly:"Isolation Forest", model:"Random Forest"};
 
 export default function YapayZekaIleFiltreleme({analiz:a}) {
   return <>
@@ -54,14 +53,7 @@ export default function YapayZekaIleFiltreleme({analiz:a}) {
               <small>{ad}</small><div style={{fontSize:24,fontWeight:700}}>{n.toLocaleString("tr-TR")}</div>
             </div>)}
         </div>
-        {a.olay > 0 && <>
-          <h3>Olaylar {a.olay > 20 && "· ilk 20"}</h3>
-          <div className="tablo"><table>
-            <thead><tr><th>Olay</th><th>Başlangıç (sn)</th><th>Oturum</th><th>Alarm kaynağı</th></tr></thead>
-            <tbody>{a.ornek.map(o=><tr key={o.id}><td>{o.id}</td><td>{o.sn}</td><td>{o.adet}</td>
-              <td>{o.kaynak.map(k=>kaynaklar[k] || k).join(", ")}</td></tr>)}</tbody>
-          </table></div>
-        </>}
+        <Olaylar a={a}/>
       </>}
   </>;
 }

@@ -1,0 +1,20 @@
+.olayPanel {font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
+.alarmGruplar {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr)); gap:12px}
+.alarmGruplar>div,.olay {background:var(--kart); border-radius:14px; padding:16px}
+.alarmGruplar>div>div {display:flex; justify-content:space-between; gap:10px; margin:8px 0}
+.alarmGruplar>div>div b {white-space:nowrap; color:#54e4de}
+.olayPanel small {color:var(--acik)}
+.olay {padding:0; margin-bottom:8px; border:1px solid var(--cizgi)}
+.olay summary {display:grid; grid-template-columns:auto 1fr 1fr 2fr; align-items:center; gap:12px; cursor:pointer; padding:16px; border-radius:14px}
+.olay summary::before {content:'＋'; color:#54e4de; font-weight:bold}
+.olay[open] summary::before {content:'−'}
+.olay summary:hover,.olay[open] summary {background:var(--secili)}
+.olay summary:focus-visible {outline:2px solid #54e4de}
+.olay summary span:last-child {text-align:right; color:#9bf3ee}
+.olayIci {padding:0 16px 16px}
+.oturumKart {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); gap:12px; padding:14px 0; border-top:1px solid var(--cizgi)}
+.oturumKart .tetik {color:#ffcd82}
+@media(max-width:760px){
+  .olay summary {grid-template-columns:auto 1fr; gap:4px 10px}
+  .olay summary span,.olay summary span:last-child {grid-column:2; text-align:left}
+}
