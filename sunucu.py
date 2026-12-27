@@ -322,7 +322,11 @@ def analiz_gonder(kayit):
             return {"hata": "Servis meşgul. Biraz sonra tekrar dene."}
         if cevap.status != 200:
             return {"hata": "Analiz tamamlanamadı. İkinci terminali ve model sürümünü kontrol et."}
-        sonuc = json.loads(cevap.read(32768))
+        sinir = 16 * 1024 * 1024
+        govde = cevap.read(sinir + 1)
+        if len(govde) > sinir:
+            return {"hata": "Olay ayrıntıları 16 MB sınırını aştı. Daha kısa bir kayıtla tekrar dene."}
+        sonuc = json.loads(govde)
         if (not isinstance(sonuc, dict) or sonuc.get("paket") != kayit.toplam
                 or not isinstance(sonuc.get("model"), bool)
                 or not isinstance(sonuc.get("ornek"), list)
